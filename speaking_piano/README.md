@@ -104,3 +104,21 @@ python speaking_piano.py "안녕" --soundfont piano.sf2 -o hi   # 실제 피아�
 
 음절 이음도 함께 개선: 따로 읽힌 음절의 앞 무음·끝 페이드를 잘라내고 모음 핵에서만 길이를 조절
 (음절 사이 틈 29dB → 7~10dB).
+
+## 좋은 TTS로 음절 DB 다시 만들기 (`tools/build_db_tts.py`)
+```bash
+pip install numpy scipy pyworld edge-tts gTTS     # + ffmpeg
+cd speaking_piano/tools
+python build_db_tts.py --tts edge --limit 50      # 시험 (약 1분)
+python build_db_tts.py --tts edge                 # 전체 3,360음절 → ../korean_syllables.b64.txt
+```
+| 백엔드 | 명령 | 비고 |
+|---|---|---|
+| Microsoft 신경망 (추천) | `--tts edge --voice ko-KR-SunHiNeural` (남성: `ko-KR-InJoonNeural`) | 인터넷, 비공식 무료 접속(개인용) |
+| Google | `--tts gtts` | 인터넷, 요청이 많으면 잠시 막힐 수 있음 → `--jobs 2` |
+| macOS 내장 '유나' | `--tts cmd --cmd 'say -v Yuna -o {out} {text}' --ext .aiff` | 오프라인 |
+| 아무 명령줄 TTS | `--tts cmd --cmd '프로그램 {text} {out}'` | `{text}` 읽어 `{out}` 저장 |
+| 직접 녹음/다른 서비스 파일 | `--tts folder --folder 폴더` | `가.wav` … `힣.wav`, `알라.wav` 같은 이름 |
+
+중간 음성은 `tts_cache/`에 저장되어 중단 후 다시 실행하면 이어서 진행. 결과 확인:
+`cd speaking_piano && python -m http.server 8000` 후 브라우저에서 `http://localhost:8000` (파일을 바로 열면 DB를 못 불러옴).
