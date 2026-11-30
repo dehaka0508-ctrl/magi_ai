@@ -134,13 +134,19 @@ const SP = (() => {
     eqAudio: true,  // 녹음 파일일 때: 장기평균스펙트럼(LTAS)을 사람 말소리 기준 모양에 맞춤 (= 실측 최적 9dB/oct 강조와 동일 효과)
     quant: true,    // 목소리 높이를 반음(건반)에 맞춰 배음이 건반 위에 떨어지게
     fold: true,     // 피아노 음역(4.2kHz) 위 마찰음 에너지를 최고음 건반으로 접기
-    rate: 1.15,     // 말 속도 배율 (클수록 느림)
+    rate: 1.35,     // 말 속도 배율 (클수록 느림) — 1.2가 자연 낭독 속도, 피아노로 알아듣기 쉽게 약 1.1배 느리게
     ns: 1.6,        // 자음 소음(파열·마찰·기식) 세기 배율
     fade: 0.06,     // 쉼 앞 모음을 서서히 줄이는 시간(초) — 문장 끝 '윽' 소리 방지
     f0: 128,        // 기본 목소리 높이(Hz)
-    f0db: 190,      // 음절 DB 모드 목소리 높이(Hz)
+    f0db: 175,      // 음절 DB 모드 목소리 높이(Hz, 강세구 낮은 점)
     nsdb: 1.0,      // 음절 DB 모드 소음 성분 배율
     preDB: 9,       // 음절 DB 모드 고음 강조
+    prosody: 'ktobi', // 'ktobi' = 서울말 억양 모형 + 음절 길이 모형, 'old' = 이전 방식
+    range: 10,      // 강세구 음높이 폭(반음) — 자연 낭독의 음높이 변화(표준편차 약 3.7반음)에 맞춤
+    wordGap: 0,     // 낱말 사이 쉼(초)
+    apLen: 1.15,    // 강세구 끝 음절 늘임
+    ipLen: 1.7,     // 문장(억양구) 끝 음절 늘임
+    larUp: 1.2,     // 거센·된소리 뒤 음높이 순간 상승(반음)
     demiMode: 'hybrid', // 반음절: 'hybrid' = 자음 부분만 반음절 + 모음·받침은 음절 DB, 'full' = 앞반+뒤반 반음절
     lateral: true,  // 받침 ㄹ 뒤 ㄹ을 설측음 [l]로 (빨래, 몰라, 신라→실라)
     engine: 'db',   // 글자 입력 음성: 'db' = 음절 DB(신경망 TTS 음절 3,192개), 'rule' = 규칙 합성
@@ -178,7 +184,7 @@ const SP = (() => {
     const units = [];
     const chars = [...text];
     const addSyl = (c, ci) => { const k = c - 0xAC00;
-      units.push({t:'syl', ci, cho:CHO[Math.floor(k/588)], ji:Math.floor((k%588)/28), jung:JUNG[Math.floor((k%588)/28)], jong:JONG[k%28]}); };
+      units.push({t:'syl', ci, ch:String.fromCharCode(c), cho:CHO[Math.floor(k/588)], ji:Math.floor((k%588)/28), jung:JUNG[Math.floor((k%588)/28)], jong:JONG[k%28]}); };
     // 1) 음절/문자 → 단위
     chars.forEach((ch, ci) => {
       const c = ch.codePointAt(0);
@@ -189,65 +195,187 @@ const SP = (() => {
       } else if (/[a-zA-Z]/.test(ch)) {
         units.push({t:'lat', ci, p:LATIN[ch.toLowerCase()]});
       } else if (/[.!?,~…;:]/.test(ch)) {
-        units.push({t:'punct', ci, q: ch === '?'});
+        units.push({t:'punct', ci, q: ch === '?', ch});
       } else if (/\s/.test(ch)) {
         units.push({t:'space', ci});
       }
     });
-    // 2) 음운 규칙 (연음, 비음화, 격음화, 경음화, 유음화, 받침 중화)
+    // 2) 표준 발음법 (조항 번호는 국립국어원 「표준 발음법」)
+    const isSyl = v => v && v.t === 'syl';
+    const STOPS = ['K', 'T', 'P'];
     for (let i = 0; i < units.length; i++) {
-      const u = units[i], n = units[i + 1];
+      const u = units[i];
       if (u.t !== 'syl') continue;
       if (!u.jong) { u.coda = ''; continue; }
-      const nx = n && n.t === 'syl' ? n : null;
-      if (nx && nx.cho === '' && u.jong !== 'ng') {           // 연음: 넘어간 ㄹ은 모음 사이라 탄설음 [ɾ] (말이→마리)
-        const mv = j => j === 'l' ? 'r' : j;
-        if (SPLIT[u.jong]) {
-          const [a, b] = SPLIT[u.jong];
-          if (b === '') { u.coda = ''; nx.cho = mv(a); }      // ㅎ 탈락: 않아→아나, 잃어→이러
-          else { u.coda = NEUT[a]; nx.cho = b; }
-        }
-        else { u.coda = ''; nx.cho = u.jong === 'h' ? '' : mv(u.jong); }
-        continue;
-      }
-      if (nx && nx.cho === 'h' && ['K','T','P'].includes(NEUT[u.jong])) { // 격음화 (받침+ㅎ)
-        nx.cho = {K:'k',T:'t',P:'p'}[NEUT[u.jong]]; u.coda = ''; continue;
-      }
-      if (nx && ['h','nh','lh'].includes(u.jong) && ASP[nx.cho]) {     // ㅎ+예사소리
-        nx.cho = ASP[nx.cho]; u.coda = u.jong === 'h' ? '' : NEUT[u.jong]; continue;
-      }
-      let c = NEUT[u.jong];
+      const n1 = units[i + 1];
+      const nx = isSyl(n1) ? n1 : null;                                          // 같은 낱말의 다음 음절
+      const nxw = !nx && n1 && n1.t === 'space' && isSyl(units[i + 2]) ? units[i + 2] : null;  // 띄어쓰기 너머 다음 낱말
+      const J = u.jong, sp = SPLIT[J];
       if (nx) {
-        if (['n','m'].includes(nx.cho) && ['K','T','P'].includes(c)) c = {K:'NG',T:'N',P:'M'}[c]; // 비음화
-        else if (['K','T','P'].includes(c) && TENSE[nx.cho]) nx.cho = TENSE[nx.cho];             // 경음화
-        if (c === 'N' && nx.cho === 'r') c = 'L';                                                  // 유음화
-        if (c === 'L' && nx.cho === 'n') nx.cho = 'r';
-        if (c === 'L' && nx.cho === 'r') nx.cho = 'l';
-        if (['NG','M'].includes(c) && nx.cho === 'r') nx.cho = 'n';
+        if (nx.cho === '' && J !== 'ng') {
+          // 13·14항 연음: 받침이 다음 음절 첫소리로. 겹받침은 뒤엣것만(ㅅ은 된소리: 값이→갑씨)
+          let mv;
+          if (sp) { const [a, b] = sp; if (b === '') { u.coda = ''; mv = a; } else { u.coda = NEUT[a]; mv = b === 's' ? 'ss' : b; } }
+          else { u.coda = ''; mv = J === 'h' ? '' : J; }                           // 12항 4: ㅎ 탈락 (좋아→조아)
+          if (mv === 'l') mv = 'r';                                               // 모음 사이 ㄹ은 탄설음 (말이→마리)
+          if (nx.ji === 20) { if (mv === 'd') mv = 'j'; else if (mv === 't') mv = 'ch'; }   // 17항 구개음화 (같이→가치, 굳이→구지)
+          nx.cho = mv; continue;
+        }
+        if (nx.cho === 'h') {                                                     // 12항 격음화: 받침 + ㅎ
+          if (sp && ASP[sp[1]]) { u.coda = NEUT[sp[0]]; nx.cho = ASP[sp[1]]; continue; }   // 밝히다→발키다, 앉히다→안치다
+          if (J === 'j' || J === 'ch') { u.coda = ''; nx.cho = 'ch'; continue; }  // 꽂히다→꼬치다
+          const c0 = NEUT[J];
+          if (STOPS.includes(c0)) {
+            u.coda = ''; nx.cho = {K:'k', T:'t', P:'p'}[c0];
+            if (c0 === 'T' && nx.ji === 20) nx.cho = 'ch';                        // 17항: 닫히다→다치다
+            continue;
+          }
+        }
+        if (['h', 'nh', 'lh'].includes(J)) {                                       // 12항: ㅎ 받침 + 자음
+          if (ASP[nx.cho]) { nx.cho = ASP[nx.cho]; u.coda = J === 'h' ? '' : NEUT[J]; continue; }   // 놓고→노코, 많다→만타
+          if (nx.cho === 's') { nx.cho = 'ss'; u.coda = J === 'h' ? '' : NEUT[J]; continue; }       // 닿소→다쏘
+        }
+        let c = NEUT[J];
+        if (J === 'lb' && u.cho === 'b' && u.ji === 0) c = 'P';                  // 10항 다만: 밟다→밥따
+        // 11항 다만: 용언 어간 ㄺ + ㄱ → ㄹ (맑게→말께, 읽고→일꼬). 명사(닭·흙·칡·삵)는 제외 (흙과→흑꽈, 닭고기→닥꼬기)
+        if (J === 'lg' && nx.cho === 'g' && !'닭흙칡삵'.includes(u.ch)) { u.coda = 'L'; nx.cho = 'kk'; continue; }
+        if (nx.cho === 'r' && ['K', 'T', 'P', 'M', 'NG'].includes(c)) nx.cho = 'n';      // 19항 ㄹ의 비음화 (담력→담녁, 막론→망논)
+        if (['n', 'm'].includes(nx.cho) && STOPS.includes(c)) c = {K:'NG', T:'N', P:'M'}[c];   // 18항 비음화 (국물→궁물)
+        else if (STOPS.includes(c) && TENSE[nx.cho]) nx.cho = TENSE[nx.cho];      // 23항 경음화 (학교→학꾜)
+        else if (['nj', 'lm', 'lb', 'lt'].includes(J) && ['g', 'd', 's', 'j'].includes(nx.cho)) nx.cho = TENSE[nx.cho];  // 24·25항: 앉다→안따, 넓다→널따
+        if (c === 'N' && nx.cho === 'r') c = 'L';                                   // 20항 유음화 (신라→실라)
+        if (c === 'L' && nx.cho === 'n') nx.cho = 'r';                              //            (칼날→칼랄)
+        if (c === 'L' && nx.cho === 'r') nx.cho = 'l';                              // ㄹㄹ은 설측음 [l]
+        u.coda = c; continue;
+      }
+      let c = NEUT[J];
+      if (nxw) {                                                                   // 띄어 쓴 낱말 사이 (이어 말할 때)
+        if (nxw.cho === '' && [0, 4, 8, 13, 16].includes(nxw.ji) && J !== 'ng' && J !== 'h') {
+          nxw.cho = {K:'g', T:'d', P:'b', N:'n', M:'m', L:'r'}[c]; u.coda = ''; nxw.linked = true; continue;   // 15항: 옷 안→오 단
+        }
+        if (nxw.cho === 'h' && STOPS.includes(c)) { nxw.cho = {K:'k', T:'t', P:'p'}[c]; u.coda = ''; nxw.linked = true; continue; }  // 12항 붙임: 못 해→모 태
+        if (nxw.cho === 'r' && ['K', 'T', 'P', 'M', 'NG'].includes(c)) nxw.cho = 'n';
+        if (['n', 'm'].includes(nxw.cho) && STOPS.includes(c)) { c = {K:'NG', T:'N', P:'M'}[c]; nxw.linked = true; }  // 18항 붙임: 밥 먹어→밤 머거
       }
       u.coda = c;
+    }
+    // 5항 모음: 자음 + ㅢ → [ㅣ] (희망→히망, 무늬→무니), 져·쪄·쳐 → [저·쩌·처]
+    for (const u of units) {
+      if (u.t !== 'syl') continue;
+      if (u.ji === 19 && u.cho !== '') { u.ji = 20; u.jung = JUNG[20]; }
+      if (u.ji === 6 && ['j', 'jj', 'ch'].includes(u.cho)) { u.ji = 4; u.jung = JUNG[4]; }
     }
     return units;
   }
 
+  // ======================= 억양(서울말 K-ToBI) + 음절 길이 리듬 =======================
+  // 강세구(AP) = 어절(한 음절 어절은 다음 어절과 묶음): 기본 가락 T H … L Ha
+  //   T = 강세구 첫소리가 거센소리·된소리·ㅅ·ㅎ이면 높게(H), 아니면 낮게(L)
+  // 억양구(IP) = 문장부호까지: 마지막 음절에 경계 성조 (평서 L%, 물음 H%, 쉼표 이어짐 H%)
+  const LARYNGEAL = new Set(['k', 't', 'p', 'ch', 'kk', 'tt', 'pp', 'jj', 'ss', 's', 'h']);
+  const FORTIS = new Set(['k', 't', 'p', 'ch', 'kk', 'tt', 'pp', 'jj']);
+  function prosodyPlan(units) {
+    const words = [], ipEnd = {}; let cur = null, ip = 0;
+    for (const u of units) {
+      if (u.t === 'syl' || u.t === 'lat') { if (!cur) { cur = {sy: [], ip}; words.push(cur); } cur.sy.push(u); }
+      else if (u.t === 'space') cur = null;
+      else if (u.t === 'punct') { if (words.length && words[words.length - 1].ip === ip) { ipEnd[ip] = u.ch; ip++; } cur = null; }
+    }
+    const aps = [];
+    for (const w of words) {
+      const prev = aps[aps.length - 1];
+      if (prev && prev.merge && prev.ip === w.ip) { prev.sy.push(...w.sy); prev.merge = false; continue; }
+      aps.push({sy: [...w.sy], ip: w.ip, merge: w.sy.length === 1});
+    }
+    const plan = new Map(), kOf = {}, R = OPT.range;
+    aps.forEach((ap, a) => {
+      const k = kOf[ap.ip] = (kOf[ap.ip] ?? -1) + 1;                      // 억양구 안에서 몇 번째 강세구인지
+      const n = ap.sy.length, lastAP = a === aps.length - 1 || aps[a + 1].ip !== ap.ip;
+      const r = R * Math.pow(0.85, k), b = -0.7 * k - 0.5 * ap.ip;         // 뒤로 갈수록 낮고 좁게 (하강·내리막)
+      const T = LARYNGEAL.has(ap.sy[0].cho) ? 0.9 * r : 0;
+      const tg = n === 1 ? [T || 0.8 * r] : n === 2 ? [T, 0.9 * r] : n === 3 ? [T, 0.55 * r, 0.9 * r]
+        : [T, r, ...Array.from({length: n - 4}, (_, j) => r + (0.15 * r - r) * (j + 1) / (n - 3)), 0.15 * r, 0.9 * r];
+      ap.sy.forEach((u, j) => {
+        let v0 = b + tg[j], v1 = v0, bt = null;
+        const ipFinal = lastAP && j === n - 1;
+        if (ipFinal) {
+          bt = ipEnd[ap.ip] || '.';
+          if (bt === '?') { v0 = b + 0.1 * r; v1 = b + r + 3; }                // 물음: 크게 올림
+          else if (bt === ',') { v0 = b + 0.2 * r; v1 = b + 0.9 * r; }         // 이어짐: 조금 올림
+          else if (bt === '!') { v0 = b + r; v1 = b - 2; }                      // 느낌: 높은 데서 떨어뜨림
+          else { v0 = b + 0.2 * r; v1 = b - 2.5; }                              // 평서: 내림
+        }
+        plan.set(u, {apInit: j === 0, apFinal: j === n - 1, ipFinal, bt, v0, v1, lar: LARYNGEAL.has(u.cho)});
+      });
+    });
+    return plan;
+  }
+  // 음절 길이(ms, 말 속도 1배): 첫소리 + 모음 + 받침
+  function sylDur(u, info, next) {
+    const c = u.cho, init = info && info.apInit && !u.linked;
+    const ON = {'':0, n:50, m:50, r: init ? 45 : 25, l:60, g: init ? 70 : 45, d: init ? 70 : 45, b: init ? 70 : 45, j: init ? 85 : 60,
+                kk:100, tt:100, pp:100, jj:105, k:105, t:105, p:105, ch:115, s:95, ss:115, h: init ? 65 : 35};
+    const ji = u.ji;
+    let vo = 105 * ([13, 18, 20].includes(ji) ? 0.88 : [0, 1, 4, 5, 8].includes(ji) ? 1.05 : 1)   // ㅜㅡㅣ 짧게, ㅏㅐㅓㅔㅗ 길게
+             + ([2, 3, 6, 7, 9, 10, 11, 12, 14, 15, 16, 17, 19].includes(ji) ? 25 : 0);           // 이중모음
+    if (FORTIS.has(c) || c === 's' || c === 'ss') vo *= 0.9;                                       // 거센·된소리 뒤 모음 짧게
+    const nf = next && FORTIS.has(next.cho);
+    if (!u.coda && nf) vo *= 0.88;                                                                 // 거센·된소리 앞 모음 짧게
+    let co = !u.coda ? 0 : ['N', 'M', 'NG'].includes(u.coda) ? 55 : u.coda === 'L' ? 50 : 50 * (nf ? 0.7 : 1);
+    if (info && info.ipFinal) { const f = OPT.ipLen * (info.bt === '?' ? 1.12 : 1); vo *= f; co *= f; }   // 문장 끝 늘임
+    else if (info && info.apFinal) { vo *= OPT.apLen; co *= OPT.apLen; }                          // 강세구 끝 늘임
+    return {on: ON[c] ?? 50, vo, co};
+  }
+  // 음높이 조절점 → 프레임별 반음값 (선형 보간)
+  function f0Points(spans) {             // spans: [{s, e, info}] 프레임 단위
+    const pts = [];
+    for (const {s, e, info} of spans) {
+      if (!info) continue;
+      const len = e - s;
+      if (info.ipFinal) { pts.push([s + 0.2 * len, info.v0], [e, info.v1]); continue; }
+      if (info.lar) pts.push([s + 0.12 * len, info.v0 + OPT.larUp]);          // 거센·된소리·ㅅ·ㅎ 뒤 순간적으로 높음
+      pts.push([s + 0.5 * len, info.v0]);
+    }
+    return pts;
+  }
+  function interpPts(pts, i) {
+    if (!pts.length) return 0;
+    if (i <= pts[0][0]) return pts[0][1];
+    for (let k = 1; k < pts.length; k++) if (i <= pts[k][0]) { const [a, va] = pts[k - 1], [b, vb] = pts[k]; return va + (vb - va) * (i - a) / Math.max(1e-6, b - a); }
+    return pts[pts.length - 1][1];
+  }
+
+  // 표준 발음 결과를 한글로 (확인용): 같이 → 가치
+  function pronounce(text) {
+    const CODA_J = {'':0, K:1, N:4, T:7, L:8, M:16, P:17, NG:21};
+    return syllableUnits(text, false).map(u => u.t === 'syl'
+      ? String.fromCharCode(0xAC00 + (CHO.indexOf(u.cho === 'l' ? 'r' : u.cho) * 21 + u.ji) * 28 + CODA_J[u.coda || ''])
+      : u.t === 'space' ? ' ' : u.t === 'punct' ? u.ch : '').join('');
+  }
+
   function toPhonemes(text) {
-    const units = syllableUnits(text, false);
+    const units = syllableUnits(text, false), plan = prosodyPlan(units), kt = OPT.prosody === 'ktobi';
     let word = 0, phrase = 0;
     const out = [];
     // 3) 음소열
-    let lastWasSound = false;
-    const push = (p, ci) => { out.push({p, ci, w:word, ph:phrase}); lastWasSound = true; };
+    let lastWasSound = false, info = null;
+    const push = (p, ci) => { out.push({p, ci, w:word, ph:phrase, info}); lastWasSound = true; };
     for (const u of units) {
       if (u.t === 'syl') {
+        info = plan.get(u);
         let cho = u.cho;
-        if (cho === 'r' && !lastWasSound) cho = 'n';
+        if (cho === 'r' && !lastWasSound) cho = 'l';      // 낱말 첫 ㄹ(라디오 등 외래어)은 들리도록 설측음으로
         if (cho) push(cho, u.ci);
         vowelSeq(u.jung).forEach(v => push(v, u.ci));
         if (u.coda) push(u.coda, u.ci);
       } else if (u.t === 'lat') {
+        info = plan.get(u);
         push(u.p, u.ci);
       } else if (u.t === 'space') {
-        if (lastWasSound) { out.push({p:'_', ci:u.ci, w:word, ph:phrase}); word++; lastWasSound = false; }
+        if (lastWasSound) {
+          if (!kt || OPT.wordGap > 0) out.push({p:'_', ci:u.ci, w:word, ph:phrase, dur: kt ? OPT.wordGap * 1000 : 70});
+          word++; if (!kt) lastWasSound = false;
+        }
       } else if (u.t === 'punct') {
         out.push({p:'|', ci:u.ci, w:word, ph:phrase, q:u.q}); word++; phrase++; lastWasSound = false;
       }
@@ -280,19 +408,25 @@ const SP = (() => {
   function toSegments(ph, rate) {
     const segs = [];
     const S = (dur, o, src) => { const sg = Object.assign({dur: dur * rate / 1000, av:0, an:0, nm:'band', nc:0, nbw:1,
-      F:null, B:DB, nasal:false, ci:src.ci, w:src.w, ph:src.ph, q:src.q}, o); sg.an *= OPT.ns; segs.push(sg); };
+      F:null, B:DB, nasal:false, ci:src.ci, w:src.w, ph:src.ph, q:src.q, info:src.info}, o); sg.an *= OPT.ns; segs.push(sg); };
     const nextVowel = i => { for (let k = i + 1; k < ph.length; k++) { if (VOWEL(ph[k].p) && ph[k].p !== 'y' && ph[k].p !== 'w') return V[ph[k].p]; if (ph[k].p === '|' ) break; }
                              for (let k = i - 1; k >= 0; k--) if (VOWEL(ph[k].p)) return V[ph[k].p]; return V.eo; };
     for (let i = 0; i < ph.length; i++) {
       const o = ph[i], p = o.p, prev = ph[i - 1] ? ph[i - 1].p : '_', next = ph[i + 1] ? ph[i + 1].p : '|';
       const nv = nextVowel(i);
-      if (p === '_') { S(70, {}, o); continue; }
+      if (p === '_') { S(o.dur ?? 70, {}, o); continue; }
       if (p === '|') { S(320, {}, o); continue; }
       if (p === 'y' || p === 'w') { S(45, {av:.8, F:V[p]}, o); continue; }
       if (VOWEL(p)) {
         let d = 105;
         if (['K','T','P','M','N','NG','L'].includes(next)) d = 92;
-        if (next === '|' || (next === '_' && ph[i+2] && ph[i+2].p === '|')) d *= 1.7;
+        if (OPT.prosody === 'ktobi' && o.info) {
+          // 같은 음절 안의 마지막 모음만 늘인다(이중모음 앞 반모음 제외)
+          const lastV = !ph.slice(i + 1).some(q => q.ci === o.ci && VOWEL(q.p));
+          if (lastV && o.info.ipFinal) d *= OPT.ipLen * (o.info.bt === '?' ? 1.12 : 1);
+          else if (lastV && o.info.apFinal) d *= OPT.apLen;
+        }
+        else if (next === '|' || (next === '_' && ph[i+2] && ph[i+2].p === '|')) d *= 1.7;
         else if (next === '_') d *= 1.2;
         S(d, {av:1, F:V[p], B:[90,110,170]}, o); continue;
       }
@@ -351,7 +485,7 @@ const SP = (() => {
     for (const s of segs) {
       const n = Math.max(1, Math.round(s.dur / DT));
       for (let k = 0; k < n; k++) T.push({t, av:s.av, an:s.an, nm:s.nm, nc:s.nc, nbw:s.nbw, F:s.F.slice(), B:s.B,
-                                           nasal:s.nasal, ci:s.ci, w:s.w, ph:s.ph, q:s.q}), t += DT;
+                                           nasal:s.nasal, ci:s.ci, w:s.w, ph:s.ph, q:s.q, info:s.info}), t += DT;
     }
     const smooth = (get, set, half) => {
       const v = T.map(get), N = v.length;
@@ -375,7 +509,14 @@ const SP = (() => {
     const span = (key) => { const m = {}; T.forEach(x => { const k = x[key]; if (!(k in m)) m[k] = [x.t, x.t]; m[k][1] = x.t; }); return m; };
     const W = span('w'), P = span('ph');
     const lastWordOf = {}; T.forEach(x => { if (x.av > .2) lastWordOf[x.ph] = x.w; });
-    for (const x of T) {
+    if (OPT.prosody === 'ktobi') {
+      // 음절(같은 운율 정보가 이어지는 구간)별 조절점 → 보간
+      const spans = []; let st = 0;
+      for (let i = 1; i <= T.length; i++) if (i === T.length || T[i].info !== T[st].info) { if (T[st].info) spans.push({s: st, e: i, info: T[st].info}); st = i; }
+      const pts = f0Points(spans);
+      T.forEach((x, i) => { x.f0 = OPT.f0 * Math.pow(2, interpPts(pts, i) / 12); });
+    }
+    else for (const x of T) {
       const pf = (x.t - P[x.ph][0]) / Math.max(1e-3, P[x.ph][1] - P[x.ph][0]);
       const wf = (x.t - W[x.w][0]) / Math.max(1e-3, W[x.w][1] - W[x.w][0]);
       let f0 = OPT.f0 * (1.08 - 0.16 * pf) * (0.94 + 0.14 * wf);
@@ -683,20 +824,25 @@ const SP = (() => {
   }
   // 텍스트 → 발음 음절열 (+ 쉼)
   function toSyllables(text) {
-    const units = syllableUnits(text, true), out = [];
+    const units = syllableUnits(text, true), out = [], plan = prosodyPlan(units);
     let word = 0, phrase = 0, last = false;
+    const kt = OPT.prosody === 'ktobi';
     for (const u of units) {
       if (u.t === 'syl') {
         // 받침 ㄹ 뒤 ㄹ은 설측음 [l] 음절(20번째 첫소리)을, 그 밖의 ㄹ은 탄설음 [ɾ] 음절을 쓴다
         let cho = u.cho;
-        if (cho === 'r' && !last) cho = 'n';
         const lat = cho === 'l' && OPT.lateral && (OPT.engine === 'demi' ? !!DBH : !!(DBK && DBK.nOn > 19));
         const ci = lat ? 19 : CHO.indexOf(cho === 'l' ? 'r' : cho), co = CODA_IDX[u.coda || ''];
-        out.push({t:'syl', id: (ci * 21 + u.ji) * 8 + co, coda: co > 0, ci: u.ci, w: word, ph: phrase});
+        out.push({t:'syl', id: (ci * 21 + u.ji) * 8 + co, coda: co > 0, ci: u.ci, w: word, ph: phrase, u, info: plan.get(u)});
         last = true;
-      } else if (u.t === 'space' && last) { out.push({t:'pause', dur:0.05, ci:u.ci, w:word, ph:phrase}); word++; last = false; }
-      else if (u.t === 'punct') { out.push({t:'pause', dur:0.32, ci:u.ci, w:word, ph:phrase, end:true, q:u.q}); word++; phrase++; last = false; }
+      } else if (u.t === 'space' && last) {
+        const gap = kt ? OPT.wordGap : 0.05;                         // 이어 말하기: 낱말 사이에 쉼 없음
+        if (gap > 0) out.push({t:'pause', dur:gap, ci:u.ci, w:word, ph:phrase});
+        word++; last = kt;
+      }
+      else if (u.t === 'punct') { out.push({t:'pause', dur: kt && u.ch === ',' ? 0.2 : 0.32, ci:u.ci, w:word, ph:phrase, end:true, q:u.q}); word++; phrase++; last = false; }
     }
+    for (let i = 0; i < out.length; i++) if (out[i].t === 'syl') { const n = out[i + 1]; out[i].next = n && n.t === 'syl' ? n.u : null; }
     const qOf = {}; out.forEach(o => { if (o.end) qOf[o.ph] = o.q; }); out.forEach(o => { o.q = !!qOf[o.ph]; });
     return out;
   }
@@ -725,6 +871,29 @@ const SP = (() => {
     return out;
   }
   // 문장 조립: 10ms 프레임열 (음절 사이 20ms 교차)
+  // 시간축 늘이기/줄이기 (이웃 프레임 보간)
+  function resample(p, n) {
+    if (!p.length || n <= 0) return [];
+    if (p.length === n) return p.slice();
+    const out = [];
+    for (let j = 0; j < n; j++) {
+      const pos = Math.max(0, Math.min(p.length - 1, (j + 0.5) * p.length / n - 0.5)), a = Math.floor(pos), b = Math.min(p.length - 1, a + 1), w = pos - a;
+      const A = p[a], B = p[b];
+      out.push(w < 1e-3 ? A : {P: A.P.map((v, k) => v * (1 - w) + B.P[k] * w), N: A.N.map((v, k) => v * (1 - w) + B.N[k] * w), fold: A.fold * (1 - w) + B.fold * w});
+    }
+    return out;
+  }
+  // 음절을 첫소리(모음 핵 앞)·모음 핵(최대 -12dB 이내)·끝(받침·감쇠)으로 나눠 각각 목표 길이(프레임)로.
+  // 자음 부분은 녹음 길이의 0.6~1.6배 안에서만 바꿔 자음 소리가 일그러지지 않게 한다
+  function warp3(fr, on, vo, co) {
+    if (fr.length < 3) return resample(fr, Math.max(1, Math.round(on + vo + co)));
+    const en = fr.map(fE); let pk = 0; for (const v of en) pk = Math.max(pk, v);
+    let a = en.findIndex(v => v > pk * 0.063), b = en.length - 1; while (b > a && en[b] <= pk * 0.063) b--;
+    if (a < 0) { a = 0; b = fr.length - 1; }
+    const P0 = fr.slice(0, a), P1 = fr.slice(a, b + 1), P2 = fr.slice(b + 1);
+    const cl = (n0, n1) => n0 === 0 ? 0 : Math.max(Math.round(n0 * 0.6), Math.min(Math.round(n0 * 1.6), Math.round(n1)));
+    return resample(P0, cl(P0.length, on)).concat(resample(P1, Math.max(3, Math.round(vo))), resample(P2, cl(P2.length, co)));
+  }
   // 첫소리 종류: 파열·파찰음은 막힘(무음) 구간이 신호, 공명음(ㄴㄹㅁㅇ, 설측 ㄹ)은 앞 소리와 이어진다
   const STOP_ON = new Set([0, 1, 3, 4, 7, 8, 12, 13, 14, 15, 16, 17]);
   const SON_ON = new Set([2, 5, 6, 11, 19]);
@@ -753,7 +922,8 @@ const SP = (() => {
   function assembleDB(sy) {
     const frames = [];
     const onsetOf = o => Math.floor(Math.floor(o.id / 8) / 21);
-    const xfOf = (o, prevVoiced) => !prevVoiced ? 0 : onsetOf(o) === 19 ? 5 : SON_ON.has(onsetOf(o)) ? 4 : 2;
+    // 이음 길이: 설측 ㄹ은 길게(끊김 없이), 탄설 ㄹ은 짧게(20ms '톡'이 번지지 않게), 그 밖의 공명음 40ms, 장애음 20ms
+    const xfOf = (o, prevVoiced) => !prevVoiced ? 0 : onsetOf(o) === 19 ? 5 : onsetOf(o) === 5 ? 2 : SON_ON.has(onsetOf(o)) ? 4 : 2;
     sy.forEach((o, i) => {
       if (o.t === 'pause') {
         const n = Math.round(o.dur * OPT.rate / 0.01);
@@ -765,7 +935,9 @@ const SP = (() => {
       let raw, XF;
       if (demi) {
         // 반음절: 앞에 소리가 이어지면 낱말 안 첫소리(CVm), 쉼 뒤면 낱말 첫 첫소리(CVi) + 모음 뒤 반·받침(VC)
-        const c = onsetOf(o), j = Math.floor(o.id / 8) % 21, ki = o.id % 8, medial = !!(prev && prev.P);
+        const c = onsetOf(o), j = Math.floor(o.id / 8) % 21, ki = o.id % 8;
+        // 낱말 안(앞소리와 이어짐)이면 낱말 안 첫소리, 강세구 첫 음절이면(이어 읽기 연음 제외) 낱말 첫 첫소리
+        const medial = !!(prev && prev.P) && !(OPT.prosody === 'ktobi' && o.info && o.info.apInit && !o.u.linked);
         const body = DBK ? trimSyl(dbFrames(o.id), c) : null;
         const cvm = medial && c !== 11 ? dbFrames(399 + c * 21 + j, DBH) : [];
         if (OPT.demiMode === 'hybrid' && body && cvm.length) {
@@ -784,10 +956,19 @@ const SP = (() => {
         }
         XF = medial ? 1 : 0;
       } else { raw = trimSyl(dbFrames(o.id), onsetOf(o)); XF = xfOf(o, !!(prev && prev.P)); }
-      let d = (o.coda ? 0.25 : 0.21) * OPT.rate;
-      const nx = sy[i + 1];
-      if (!nx || (nx.t === 'pause' && nx.end)) d *= 1.5; else if (nx.t === 'pause') d *= 1.12;
-      const src = warp(raw, Math.round(d / 0.01) + XF).map(f => Object.assign({ci:o.ci, w:o.w, ph:o.ph, q:o.q}, f));
+      let src;
+      if (OPT.prosody === 'ktobi') {
+        // 첫소리·모음 핵·받침을 따로 늘이고 줄여 길이 모델에 맞춘다
+        const D = sylDur(o.u, o.info, o.next), k = OPT.rate / 10;
+        src = warp3(raw, D.on * k, D.vo * k + XF, D.co * k);
+      } else {
+        let d = (o.coda ? 0.25 : 0.21) * OPT.rate;
+        const nx = sy[i + 1];
+        if (!nx || (nx.t === 'pause' && nx.end)) d *= 1.5; else if (nx.t === 'pause') d *= 1.12;
+        src = warp(raw, Math.round(d / 0.01) + XF);
+      }
+      src = src.map(f => Object.assign({ci:o.ci, w:o.w, ph:o.ph, q:o.q, info:o.info}, f));
+      o.f0span = [frames.length - (XF && src.length > XF ? XF : 0), 0];
       if (XF && src.length > XF) {      // 앞 음절 끝과 교차
         for (let k = 0; k < XF; k++) {
           const a = frames[frames.length - XF + k], b = src[k], w = (k + 1) / (XF + 1);
@@ -797,15 +978,32 @@ const SP = (() => {
         src.splice(0, XF);
         // 탄설음 ㄹ[ɾ]: 혀끝이 잇몸을 '톡' 치는 순간의 짧은 소리 약화(약 20ms, -9dB)
         if (onsetOf(o) === 5 && !demi) {      // 반음절은 낱말 안 탄설음을 실제 소리로 가지고 있음
-          const j = frames.length - 1, g = [0.35, 0.6];
+          const j = frames.length - 1, g = [0.22, 0.5];
           [j, j + 1].forEach((q, n) => { const f = q <= j ? frames[q] : src[0]; if (!f) return;
             const nf = Object.assign({}, f, {P: f.P.map(v => v * g[n]), N: f.N.map(v => v * g[n]), fold: f.fold * g[n]});
             if (q <= j) frames[q] = nf; else src[0] = nf; });
         }
       }
       frames.push(...src);
+      o.f0span[1] = frames.length;
     });
-    // 억양: 구 단위 하강 + 어절 단위 상승, 문장 끝 하강/의문 상승 → 반음 양자화
+    if (OPT.prosody === 'ktobi') {
+      // K-ToBI 음높이: 음절 조절점 → 프레임 보간 → 반음 양자화 (쉼에서 끊김)
+      const segsI = []; let curSeg = [];
+      sy.forEach(o => { if (o.t === 'pause') { if (curSeg.length) segsI.push(curSeg); curSeg = []; } else curSeg.push({s: o.f0span[0], e: o.f0span[1], info: o.info}); });
+      if (curSeg.length) segsI.push(curSeg);
+      for (const sg of segsI) {
+        const pts = f0Points(sg); let cur = null;
+        for (let i = sg[0].s; i < sg[sg.length - 1].e; i++) {
+          const x = frames[i]; if (!x || !x.P) { cur = null; continue; }
+          const f0 = OPT.f0db * Math.pow(2, interpPts(pts, i) / 12), m = 69 + 12 * Math.log2(f0 / 440);
+          if (cur === null || Math.abs(m - cur) > 0.85) cur = Math.round(m);
+          x.f0 = f0; x.f0q = hz(cur);
+        }
+      }
+      return frames;
+    }
+    // (이전 방식) 억양: 구 단위 하강 + 어절 단위 상승, 문장 끝 하강/의문 상승 → 반음 양자화
     const span = key => { const m = {}; frames.forEach((x, i) => { if (!x.P) return; const k = x[key]; if (!(k in m)) m[k] = [i, i]; m[k][1] = i; }); return m; };
     const W = span('w'), PH = span('ph'), lastW = {};
     frames.forEach(x => { if (x.P) lastW[x.ph] = x.w; });
@@ -1011,7 +1209,7 @@ const SP = (() => {
     return {notes, dur, ci, fps:OPT.fps, render: () => render(notes, dur)};
   }
 
-  return {perform, performAudio, loadDB, loadDemi, hasDemi: () => !!DBH, hasDB: () => !!DBK, KLO, KHI, SR, OPT, toPhonemes, toSegments, tracks, toSyllables};
+  return {pronounce, syllableUnits, perform, performAudio, loadDB, loadDemi, hasDemi: () => !!DBH, hasDB: () => !!DBK, KLO, KHI, SR, OPT, toPhonemes, toSegments, tracks, toSyllables};
 })();
 // CORE-END ==================================================================
 
