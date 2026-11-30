@@ -1,0 +1,1806 @@
+<meta charset="utf-8">
+<title>노래하는 피아노</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
+<style>
+  /* Layout: 위 = 음표가 떨어지는 무대와 그랜드 피아노 건반, 가운데 = 악보 칸(가사·음·길이 세로 한 칸, 가로로 이어짐), 아래 = 빠르기·마디·재생. 다크 단일 테마. */
+  :root {
+    --stage: #07080a;
+    --panel: #111317;
+    --cell: #171a1f;
+    --line: #23262d;
+    --ink: #eef0f3;
+    --muted: #8a909c;
+    --lo: #6fd3b0;
+    --lo-deep: #2e8f6e;
+    --hi: #f2648c;
+    --hi-deep: #c22f5c;
+    --warn: #f0a656;
+    --font-ui: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    --font-cap: "Gowun Dodum", "IBM Plex Sans KR", "Apple SD Gothic Neo", sans-serif;
+    color-scheme: dark;
+  }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--stage); color: var(--ink); font-family: var(--font-ui); overflow: hidden; }
+  [hidden] { display: none !important; }
+  .app { height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; grid-template-columns: minmax(0, 1fr); }
+  .stage { position: relative; min-height: 0; }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .caption {
+    position: absolute; top: 14px; left: 0; right: 0; padding-inline: 16px; text-align: center; pointer-events: none;
+    font-family: var(--font-cap); font-size: clamp(17px, 4.4vw, 28px); line-height: 1.4; color: var(--muted);
+    text-wrap: balance; text-shadow: 0 2px 12px #000;
+  }
+  .caption span.on { color: var(--ink); }
+  .caption span.now { color: var(--hi); }
+  .range {
+    position: absolute; top: 10px; left: max(10px, env(safe-area-inset-left, 0px));
+    font: 11px/1.4 var(--font-ui); color: var(--muted); background: rgba(17,19,23,.8);
+    border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; pointer-events: none;
+  }
+  .range b { color: var(--lo); font-weight: 600; }
+  .credit {
+    position: absolute; left: 0; right: 0; top: 0; text-align: center; white-space: nowrap; overflow: hidden;
+    font: 600 9px/1 var(--font-ui); letter-spacing: .12em; color: #b9a47c; opacity: .75;
+  }
+  .credit a { color: inherit; text-decoration: none; }
+  .credit a:hover, .credit a:focus-visible { text-decoration: underline; }
+
+  /* 악보 칸 */
+  .score { background: var(--panel); border-top: 1px solid var(--line); min-width: 0; }
+  .track {
+    display: flex; gap: 4px; overflow-x: auto; overscroll-behavior-x: contain; scroll-behavior: smooth;
+    padding-block: 10px 12px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .blk {
+    flex: none; width: 62px; position: relative; display: flex; flex-direction: column; gap: 4px;
+    background: var(--cell); border: 1px solid var(--line); border-radius: 8px; padding: 18px 4px 5px;
+  }
+  .blk.bar { margin-left: 6px; }
+  .blk.bar::before {                                   /* 마디 시작 세로줄 */
+    content: ""; position: absolute; left: -7px; top: 4px; bottom: 4px; width: 2px; border-radius: 1px; background: #3a3e47;
+  }
+  .blk .pos { position: absolute; top: 3px; left: 6px; font: 10px var(--font-ui); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .blk .del {
+    position: absolute; top: 1px; right: 2px; width: 18px; height: 16px; border: 0; padding: 0; border-radius: 4px; cursor: pointer;
+    background: transparent; color: var(--muted); font: 13px/16px var(--font-ui);
+  }
+  .blk .del:hover, .blk .del:focus-visible { color: var(--ink); background: var(--line); }
+  .blk input, .blk select {
+    width: 100%; box-sizing: border-box; height: 30px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--stage); color: var(--ink); text-align: center; text-align-last: center; padding: 0 2px;
+    font: 14px var(--font-ui); appearance: none; -webkit-appearance: none;
+  }
+  .blk input { font: 18px var(--font-cap); height: 34px; }
+  .blk input:focus-visible, .blk select:focus-visible { outline: 2px solid var(--lo); outline-offset: 0; }
+  .blk select.out { color: var(--warn); border-color: #5a4426; }
+  .blk.rest { background: transparent; border-style: dashed; }
+  .blk.rest::after {
+    content: "쉼"; position: absolute; top: 3px; left: 50%; transform: translateX(-50%);
+    font: 10px var(--font-ui); color: var(--muted);
+  }
+  .blk.now { border-color: var(--hi); box-shadow: 0 0 0 1px var(--hi) inset; }
+  .add {
+    flex: none; width: 46px; border-radius: 8px; border: 1px dashed var(--line); background: transparent; cursor: pointer;
+    color: var(--muted); font: 22px var(--font-ui);
+  }
+  .add:hover:not(:disabled), .add:focus-visible { color: var(--ink); border-color: var(--muted); }
+  .add:disabled { opacity: .35; cursor: default; }
+
+  /* 아래 조작줄 */
+  .controls {
+    position: relative; min-width: 0; display: flex; gap: 12px; align-items: center;
+    background: var(--panel); border-top: 1px solid var(--line);
+    padding-block: 10px 14px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .bpm { display: flex; align-items: center; gap: 4px; font-size: 15px; color: var(--muted); }
+  .bpm input {
+    width: 58px; height: 36px; box-sizing: border-box; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--stage); color: var(--ink); text-align: center; font: 15px var(--font-ui); font-variant-numeric: tabular-nums;
+  }
+  .meter { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .meter b { color: var(--ink); font-weight: 600; }
+  .meter.full b { color: var(--hi); }
+  .msg:empty { display: none; }
+  .msg {
+    position: absolute; left: max(16px, env(safe-area-inset-left, 0px)); top: -30px; z-index: 2;
+    font-size: 12px; color: var(--warn); background: var(--panel); border: 1px solid #5a4426; border-radius: 6px; padding: 4px 8px;
+  }
+  .ghost {
+    height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent;
+    color: var(--muted); font: 13px var(--font-ui); cursor: pointer;
+  }
+  .ghost:hover, .ghost:focus-visible { color: var(--ink); border-color: var(--muted); }
+  .ghost.icon { width: 40px; padding: 0; display: inline-grid; place-items: center; }
+  .ghost.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .spacer { flex: 1; }
+  #play {
+    flex: none; height: 46px; padding: 0 20px; border: 0; border-radius: 10px; cursor: pointer;
+    background: var(--hi); color: #1a0710; font: 600 16px var(--font-ui);
+    display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
+  }
+  #play:hover { filter: brightness(1.08); }
+  #play:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  #play.stop { background: var(--lo); color: #04140e; }
+  #play.wait { background: #3a3d45; color: var(--ink); }
+  #play:disabled { cursor: default; }
+  #play svg { width: 14px; height: 14px; fill: currentColor; }
+  #play.wait svg { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #play.wait svg { animation: none; } .track { scroll-behavior: auto; } }
+</style>
+
+<div class="app">
+  <div class="stage" id="stage">
+    <canvas id="view"></canvas>
+    <div class="caption" id="caption"></div>
+    <div class="range">잘 들리는 음역 <b>F3–C5</b></div>
+    <div class="credit" id="credit"><a href="https://github.com/nbrosowsky/tonejs-instruments" target="_blank" rel="noopener">PIANO SAMPLES · TONEJS-INSTRUMENTS · CC BY 3.0</a></div>
+  </div>
+  <div class="score">
+    <div class="track" id="track" aria-label="악보: 칸마다 가사 한 음절, 음, 길이"></div>
+  </div>
+  <form class="controls" id="form" autocomplete="off">
+    <span class="msg" id="msg" role="status"></span>
+    <label class="bpm" title="빠르기: 1분에 4분음표 몇 개">♩=<input id="bpm" type="number" min="40" max="200" step="1" value="90" aria-label="빠르기 (BPM, 1분에 4분음표 수)"></label>
+    <span class="meter" id="meter"></span>
+    <span class="spacer"></span>
+    <button type="button" class="ghost icon" id="clear" title="모두 지우기" aria-label="악보 모두 지우기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+    <button id="play" type="submit" disabled><svg viewBox="0 0 14 14"><path d="M2 1l11 6-11 6z"/></svg><span>불러오는 중</span></button>
+  </form>
+</div>
+
+<script id="core">
+// CORE-START ================================================================
+// 텍스트 → 음소 → 포먼트 음성 모델 → 건반별 스펙트럼 → 피아노 타건(NNLS) → 오디오
+const SP = (() => {
+  const KLO = 33, KHI = 108;                      // A1 ~ C8
+  const KEYS = []; for (let m = KLO; m <= KHI; m++) KEYS.push(m);
+  const NK = KEYS.length;
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+  const KF = KEYS.map(hz);
+  const DT = 0.005;                                // 음성 모델 제어 주기
+  // 실험(ESTOI 명료도 지표)으로 고른 기본값
+  const OPT = {
+    fps: 25,        // 초당 타건 프레임 (높을수록 또렷, 낮을수록 피아노다움)
+    maxn: 20,       // 프레임당 최대 동시 타건 수
+    floor: -40,     // 이보다 작은 음(dB)은 치지 않음
+    gate: -35,      // 프레임 최대가 이보다 작으면 무음
+    pre: 4,         // 텍스트(합성 음성)일 때 500Hz 이상 고음 강조 (dB/옥타브)
+    eqAudio: true,  // 녹음 파일일 때: 장기평균스펙트럼(LTAS)을 사람 말소리 기준 모양에 맞춤 (= 실측 최적 9dB/oct 강조와 동일 효과)
+    quant: true,    // 목소리 높이를 반음(건반)에 맞춰 배음이 건반 위에 떨어지게
+    fold: true,     // 피아노 음역(4.2kHz) 위 마찰음 에너지를 최고음 건반으로 접기
+    rate: 1.7,      // 말 속도 배율 (클수록 느림) — 1.2가 자연 낭독 속도, 1.7 ≈ 자연 낭독의 1.3배 길이
+    ns: 1.6,        // 자음 소음(파열·마찰·기식) 세기 배율
+    fade: 0.06,     // 쉼 앞 모음을 서서히 줄이는 시간(초) — 문장 끝 '윽' 소리 방지
+    f0: 128,        // 기본 목소리 높이(Hz)
+    f0db: 175,      // 음절 DB 모드 목소리 높이(Hz, 강세구 낮은 점)
+    nsdb: 1.0,      // 음절 DB 모드 소음 성분 배율
+    preDB: 9,       // 음절 DB 모드 고음 강조
+    realPiano: true,  // 실제 피아노 음원(불러오면)으로 연주
+    realTpl: true,    // 음 고르기(NNLS·DP)에 실제 피아노의 배음 분포·감쇠율 사용
+    velBright: true,  // 약하게 친 음은 덜 밝게
+    hiTaper: 6,       // 실제 피아노: F#6 위 건반을 C8에서 이만큼(dB) 줄임
+    sampleGain: 'peak', // 건반마다 음원 크기 맞춤: 'peak' = 타건 직후 최댓값, 'norm' = 대역 에너지, 'none'
+    decWin: 'early',  // 감쇠율 측정 구간: 'early' = 타건 직후 0.15초, 'late' = 0.08~0.6초
+    tplWin: 'early',  // 배음 분포 측정 구간: 'early' = 타건 직후 60ms (짧은 음표에 맞음), 'late' = 20~200ms
+    prosody: 'ktobi', // 'ktobi' = 서울말 억양 모형 + 음절 길이 모형, 'old' = 이전 방식
+    range: 10,      // 강세구 음높이 폭(반음) — 자연 낭독의 음높이 변화(표준편차 약 3.7반음)에 맞춤
+    wordGap: 0,     // 낱말 사이 쉼(초)
+    apLen: 1.15,    // 강세구 끝 음절 늘임
+    ipLen: 1.7,     // 문장(억양구) 끝 음절 늘임
+    larUp: 1.2,     // 거센·된소리 뒤 음높이 순간 상승(반음)
+    demiMode: 'hybrid', // 반음절: 'hybrid' = 자음 부분만 반음절 + 모음·받침은 음절 DB, 'full' = 앞반+뒤반 반음절
+    lateral: true,  // 받침 ㄹ 뒤 ㄹ을 설측음 [l]로 (빨래, 몰라, 신라→실라)
+    engine: 'db',   // 글자 입력 음성: 'db' = 음절 DB(신경망 TTS 음절 3,192개), 'rule' = 규칙 합성
+    mode: 'dp',     // 음절 DB·녹음 파일: 'dp' = 세기·길이 최적화, 'grid' = 고정 간격 타건
+    modeRule: 'grid', // 규칙 합성 음성은 고정 간격이 더 나음(실측)
+    dpGamma: 0.5,   // DP 비교 영역(진폭^γ, 청감 압축)
+    dpLambda: 0.02  // 음표 하나당 벌점 (클수록 음표가 적고 길어짐)
+  };
+
+  // ---------------- 한글 분해
+  const CHO = ['g','kk','n','d','tt','r','m','b','pp','s','ss','','j','jj','ch','k','t','p','h'];
+  const JUNG = ['a','e','ya','ye','eo','e','yeo','ye','o','wa','we','we','yo','u','weo','we','wi','yu','eu','ui','i'];
+  const JONG = ['','g','kk','gs','n','nj','nh','d','l','lg','lm','lb','ls','lt','lp','lh','m','b','bs','s','ss','ng','j','ch','k','t','p','h'];
+  const SPLIT = {gs:['g','s'],nj:['n','j'],nh:['n',''],lg:['l','g'],lm:['l','m'],lb:['l','b'],ls:['l','s'],lt:['l','t'],lp:['l','p'],lh:['l',''],bs:['b','s']};
+  const NEUT = {g:'K',kk:'K',gs:'K',lg:'K',k:'K', n:'N',nj:'N',nh:'N', d:'T',s:'T',ss:'T',j:'T',ch:'T',t:'T',h:'T',
+                l:'L',ls:'L',lt:'L',lh:'L',lb:'L', lm:'M',m:'M', b:'P',bs:'P',lp:'P',p:'P', ng:'NG'};
+  const TENSE = {g:'kk',d:'tt',b:'pp',s:'ss',j:'jj'};
+  const ASP = {g:'k',d:'t',b:'p',j:'ch'};
+  const LATIN = {a:'a',b:'b',c:'k',d:'d',e:'e',f:'p',g:'g',h:'h',i:'i',j:'j',k:'k',l:'r',m:'m',n:'n',o:'o',p:'p',
+                 q:'k',r:'r',s:'s',t:'t',u:'eo',v:'b',w:'w',x:'k',y:'i',z:'j'};
+
+  function vowelSeq(j) {
+    const map = {ya:['y','a'],ye:['y','e'],yeo:['y','eo'],yo:['y','o'],yu:['y','u'],wa:['w','a'],we:['w','e'],
+                 weo:['w','eo'],wi:['w','i'],ui:['eu','i']};
+    return map[j] || [j];
+  }
+
+  // 텍스트 → [{p, ci, w, ph, q}]  (p 음소, ci 글자 위치, w 단어 번호, ph 구 번호)
+  // 영문자·숫자는 한글 읽기로 (DB 모드)
+  const SPELL = {a:'에이',b:'비',c:'씨',d:'디',e:'이',f:'에프',g:'지',h:'에이치',i:'아이',j:'제이',k:'케이',l:'엘',m:'엠',
+                 n:'엔',o:'오',p:'피',q:'큐',r:'알',s:'에스',t:'티',u:'유',v:'브이',w:'더블유',x:'엑스',y:'와이',z:'지',
+                 0:'영',1:'일',2:'이',3:'삼',4:'사',5:'오',6:'육',7:'칠',8:'팔',9:'구'};
+  // 텍스트 → 음절 단위 + 표준 발음 규칙 적용 결과
+  function syllableUnits(text, spell) {
+    const units = [];
+    const chars = [...text];
+    const addSyl = (c, ci) => { const k = c - 0xAC00;
+      units.push({t:'syl', ci, ch:String.fromCharCode(c), cho:CHO[Math.floor(k/588)], ji:Math.floor((k%588)/28), jung:JUNG[Math.floor((k%588)/28)], jong:JONG[k%28]}); };
+    // 1) 음절/문자 → 단위
+    chars.forEach((ch, ci) => {
+      const c = ch.codePointAt(0);
+      if (c >= 0xAC00 && c <= 0xD7A3) {
+        addSyl(c, ci);
+      } else if (spell && SPELL[ch.toLowerCase()] !== undefined) {
+        for (const h of SPELL[ch.toLowerCase()]) addSyl(h.codePointAt(0), ci);
+      } else if (/[a-zA-Z]/.test(ch)) {
+        units.push({t:'lat', ci, p:LATIN[ch.toLowerCase()]});
+      } else if (/[.!?,~…;:]/.test(ch)) {
+        units.push({t:'punct', ci, q: ch === '?', ch});
+      } else if (ch === '\n' || ch === '\r') {
+        // 줄바꿈은 마침표처럼 끊어 읽기 (이미 문장부호로 끝났으면 그대로)
+        let k = units.length - 1; while (k >= 0 && units[k].t === 'space') k--;
+        if (k >= 0 && units[k].t !== 'punct') units.push({t:'punct', ci, q: false, ch: '.'});
+        else units.push({t:'space', ci});
+      } else if (/\s/.test(ch)) {
+        units.push({t:'space', ci});
+      }
+    });
+    // 2) 표준 발음법 (조항 번호는 국립국어원 「표준 발음법」)
+    const isSyl = v => v && v.t === 'syl';
+    const STOPS = ['K', 'T', 'P'];
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (u.t !== 'syl') continue;
+      if (!u.jong) { u.coda = ''; continue; }
+      const n1 = units[i + 1];
+      const nx = isSyl(n1) ? n1 : null;                                          // 같은 낱말의 다음 음절
+      const nxw = !nx && n1 && n1.t === 'space' && isSyl(units[i + 2]) ? units[i + 2] : null;  // 띄어쓰기 너머 다음 낱말
+      const J = u.jong, sp = SPLIT[J];
+      if (nx) {
+        if (nx.cho === '' && J !== 'ng') {
+          // 13·14항 연음: 받침이 다음 음절 첫소리로. 겹받침은 뒤엣것만(ㅅ은 된소리: 값이→갑씨)
+          let mv;
+          if (sp) { const [a, b] = sp; if (b === '') { u.coda = ''; mv = a; } else { u.coda = NEUT[a]; mv = b === 's' ? 'ss' : b; } }
+          else { u.coda = ''; mv = J === 'h' ? '' : J; }                           // 12항 4: ㅎ 탈락 (좋아→조아)
+          if (mv === 'l') mv = 'r';                                               // 모음 사이 ㄹ은 탄설음 (말이→마리)
+          if (nx.ji === 20) { if (mv === 'd') mv = 'j'; else if (mv === 't') mv = 'ch'; }   // 17항 구개음화 (같이→가치, 굳이→구지)
+          nx.cho = mv; continue;
+        }
+        if (nx.cho === 'h') {                                                     // 12항 격음화: 받침 + ㅎ
+          if (sp && ASP[sp[1]]) { u.coda = NEUT[sp[0]]; nx.cho = ASP[sp[1]]; continue; }   // 밝히다→발키다, 앉히다→안치다
+          if (J === 'j' || J === 'ch') { u.coda = ''; nx.cho = 'ch'; continue; }  // 꽂히다→꼬치다
+          const c0 = NEUT[J];
+          if (STOPS.includes(c0)) {
+            u.coda = ''; nx.cho = {K:'k', T:'t', P:'p'}[c0];
+            if (c0 === 'T' && nx.ji === 20) nx.cho = 'ch';                        // 17항: 닫히다→다치다
+            continue;
+          }
+        }
+        if (['h', 'nh', 'lh'].includes(J)) {                                       // 12항: ㅎ 받침 + 자음
+          if (ASP[nx.cho]) { nx.cho = ASP[nx.cho]; u.coda = J === 'h' ? '' : NEUT[J]; continue; }   // 놓고→노코, 많다→만타
+          if (nx.cho === 's') { nx.cho = 'ss'; u.coda = J === 'h' ? '' : NEUT[J]; continue; }       // 닿소→다쏘
+        }
+        let c = NEUT[J];
+        if (J === 'lb' && u.cho === 'b' && u.ji === 0) c = 'P';                  // 10항 다만: 밟다→밥따
+        // 11항 다만: 용언 어간 ㄺ + ㄱ → ㄹ (맑게→말께, 읽고→일꼬). 명사(닭·흙·칡·삵)는 제외 (흙과→흑꽈, 닭고기→닥꼬기)
+        if (J === 'lg' && nx.cho === 'g' && !'닭흙칡삵'.includes(u.ch)) { u.coda = 'L'; nx.cho = 'kk'; continue; }
+        if (nx.cho === 'r' && ['K', 'T', 'P', 'M', 'NG'].includes(c)) nx.cho = 'n';      // 19항 ㄹ의 비음화 (담력→담녁, 막론→망논)
+        if (['n', 'm'].includes(nx.cho) && STOPS.includes(c)) c = {K:'NG', T:'N', P:'M'}[c];   // 18항 비음화 (국물→궁물)
+        else if (STOPS.includes(c) && TENSE[nx.cho]) nx.cho = TENSE[nx.cho];      // 23항 경음화 (학교→학꾜)
+        else if (['nj', 'lm', 'lb', 'lt'].includes(J) && ['g', 'd', 's', 'j'].includes(nx.cho)) nx.cho = TENSE[nx.cho];  // 24·25항: 앉다→안따, 넓다→널따
+        if (c === 'N' && nx.cho === 'r') c = 'L';                                   // 20항 유음화 (신라→실라)
+        if (c === 'L' && nx.cho === 'n') nx.cho = 'r';                              //            (칼날→칼랄)
+        if (c === 'L' && nx.cho === 'r') nx.cho = 'l';                              // ㄹㄹ은 설측음 [l]
+        u.coda = c; continue;
+      }
+      let c = NEUT[J];
+      if (nxw) {                                                                   // 띄어 쓴 낱말 사이 (이어 말할 때)
+        if (nxw.cho === '' && [0, 4, 8, 13, 16].includes(nxw.ji) && J !== 'ng' && J !== 'h') {
+          nxw.cho = {K:'g', T:'d', P:'b', N:'n', M:'m', L:'r'}[c]; u.coda = ''; nxw.linked = true; continue;   // 15항: 옷 안→오 단
+        }
+        if (nxw.cho === 'h' && STOPS.includes(c)) { nxw.cho = {K:'k', T:'t', P:'p'}[c]; u.coda = ''; nxw.linked = true; continue; }  // 12항 붙임: 못 해→모 태
+        if (nxw.cho === 'r' && ['K', 'T', 'P', 'M', 'NG'].includes(c)) nxw.cho = 'n';
+        if (['n', 'm'].includes(nxw.cho) && STOPS.includes(c)) { c = {K:'NG', T:'N', P:'M'}[c]; nxw.linked = true; }  // 18항 붙임: 밥 먹어→밤 머거
+      }
+      u.coda = c;
+    }
+    // 5항 모음: 자음 + ㅢ → [ㅣ] (희망→히망, 무늬→무니), 져·쪄·쳐 → [저·쩌·처]
+    for (const u of units) {
+      if (u.t !== 'syl') continue;
+      if (u.ji === 19 && u.cho !== '') { u.ji = 20; u.jung = JUNG[20]; }
+      if (u.ji === 6 && ['j', 'jj', 'ch'].includes(u.cho)) { u.ji = 4; u.jung = JUNG[4]; }
+    }
+    return units;
+  }
+
+  // ======================= 억양(서울말 K-ToBI) + 음절 길이 리듬 =======================
+  // 강세구(AP) = 어절(한 음절 어절은 다음 어절과 묶음): 기본 가락 T H … L Ha
+  //   T = 강세구 첫소리가 거센소리·된소리·ㅅ·ㅎ이면 높게(H), 아니면 낮게(L)
+  // 억양구(IP) = 문장부호까지: 마지막 음절에 경계 성조 (평서 L%, 물음 H%, 쉼표 이어짐 H%)
+  const LARYNGEAL = new Set(['k', 't', 'p', 'ch', 'kk', 'tt', 'pp', 'jj', 'ss', 's', 'h']);
+  const FORTIS = new Set(['k', 't', 'p', 'ch', 'kk', 'tt', 'pp', 'jj']);
+  function prosodyPlan(units) {
+    const words = [], ipEnd = {}; let cur = null, ip = 0;
+    for (const u of units) {
+      if (u.t === 'syl' || u.t === 'lat') { if (!cur) { cur = {sy: [], ip}; words.push(cur); } cur.sy.push(u); }
+      else if (u.t === 'space') cur = null;
+      else if (u.t === 'punct') { if (words.length && words[words.length - 1].ip === ip) { ipEnd[ip] = u.ch; ip++; } cur = null; }
+    }
+    const aps = [];
+    for (const w of words) {
+      const prev = aps[aps.length - 1];
+      if (prev && prev.merge && prev.ip === w.ip) { prev.sy.push(...w.sy); prev.merge = false; continue; }
+      aps.push({sy: [...w.sy], ip: w.ip, merge: w.sy.length === 1});
+    }
+    const plan = new Map(), kOf = {}, R = OPT.range;
+    aps.forEach((ap, a) => {
+      const k = kOf[ap.ip] = (kOf[ap.ip] ?? -1) + 1;                      // 억양구 안에서 몇 번째 강세구인지
+      const n = ap.sy.length, lastAP = a === aps.length - 1 || aps[a + 1].ip !== ap.ip;
+      const r = R * Math.pow(0.85, k), b = -0.7 * k - 0.5 * ap.ip;         // 뒤로 갈수록 낮고 좁게 (하강·내리막)
+      const T = LARYNGEAL.has(ap.sy[0].cho) ? 0.9 * r : 0;
+      const tg = n === 1 ? [T || 0.8 * r] : n === 2 ? [T, 0.9 * r] : n === 3 ? [T, 0.55 * r, 0.9 * r]
+        : [T, r, ...Array.from({length: n - 4}, (_, j) => r + (0.15 * r - r) * (j + 1) / (n - 3)), 0.15 * r, 0.9 * r];
+      ap.sy.forEach((u, j) => {
+        let v0 = b + tg[j], v1 = v0, bt = null;
+        const ipFinal = lastAP && j === n - 1;
+        if (ipFinal) {
+          bt = ipEnd[ap.ip] || '.';
+          if (bt === '?') { v0 = b + 0.1 * r; v1 = b + r + 3; }                // 물음: 크게 올림
+          else if (bt === ',') { v0 = b + 0.2 * r; v1 = b + 0.9 * r; }         // 이어짐: 조금 올림
+          else if (bt === '!') { v0 = b + r; v1 = b - 2; }                      // 느낌: 높은 데서 떨어뜨림
+          else { v0 = b + 0.2 * r; v1 = b - 2.5; }                              // 평서: 내림
+        }
+        plan.set(u, {apInit: j === 0, apFinal: j === n - 1, ipFinal, bt, v0, v1, lar: LARYNGEAL.has(u.cho)});
+      });
+    });
+    return plan;
+  }
+  // 음절 길이(ms, 말 속도 1배): 첫소리 + 모음 + 받침
+  function sylDur(u, info, next) {
+    const c = u.cho, init = info && info.apInit && !u.linked;
+    const ON = {'':0, n:50, m:50, r: init ? 45 : 25, l:60, g: init ? 70 : 45, d: init ? 70 : 45, b: init ? 70 : 45, j: init ? 85 : 60,
+                kk:100, tt:100, pp:100, jj:105, k:105, t:105, p:105, ch:115, s:95, ss:115, h: init ? 65 : 35};
+    const ji = u.ji;
+    let vo = 105 * ([13, 18, 20].includes(ji) ? 0.88 : [0, 1, 4, 5, 8].includes(ji) ? 1.05 : 1)   // ㅜㅡㅣ 짧게, ㅏㅐㅓㅔㅗ 길게
+             + ([2, 3, 6, 7, 9, 10, 11, 12, 14, 15, 16, 17, 19].includes(ji) ? 25 : 0);           // 이중모음
+    if (FORTIS.has(c) || c === 's' || c === 'ss') vo *= 0.9;                                       // 거센·된소리 뒤 모음 짧게
+    const nf = next && FORTIS.has(next.cho);
+    if (!u.coda && nf) vo *= 0.88;                                                                 // 거센·된소리 앞 모음 짧게
+    let co = !u.coda ? 0 : ['N', 'M', 'NG'].includes(u.coda) ? 55 : u.coda === 'L' ? 50 : 50 * (nf ? 0.7 : 1);
+    if (info && info.ipFinal) { const f = OPT.ipLen * (info.bt === '?' ? 1.12 : 1); vo *= f; co *= f; }   // 문장 끝 늘임
+    else if (info && info.apFinal) { vo *= OPT.apLen; co *= OPT.apLen; }                          // 강세구 끝 늘임
+    return {on: ON[c] ?? 50, vo, co};
+  }
+  // 음높이 조절점 → 프레임별 반음값 (선형 보간)
+  function f0Points(spans) {             // spans: [{s, e, info}] 프레임 단위
+    const pts = [];
+    for (const {s, e, info} of spans) {
+      if (!info) continue;
+      const len = e - s;
+      if (info.ipFinal) { pts.push([s + 0.2 * len, info.v0], [e, info.v1]); continue; }
+      if (info.lar) pts.push([s + 0.12 * len, info.v0 + OPT.larUp]);          // 거센·된소리·ㅅ·ㅎ 뒤 순간적으로 높음
+      pts.push([s + 0.5 * len, info.v0]);
+    }
+    return pts;
+  }
+  function interpPts(pts, i) {
+    if (!pts.length) return 0;
+    if (i <= pts[0][0]) return pts[0][1];
+    for (let k = 1; k < pts.length; k++) if (i <= pts[k][0]) { const [a, va] = pts[k - 1], [b, vb] = pts[k]; return va + (vb - va) * (i - a) / Math.max(1e-6, b - a); }
+    return pts[pts.length - 1][1];
+  }
+
+  // 표준 발음 결과를 한글로 (확인용): 같이 → 가치
+  function pronounce(text) {
+    const CODA_J = {'':0, K:1, N:4, T:7, L:8, M:16, P:17, NG:21};
+    return syllableUnits(text, false).map(u => u.t === 'syl'
+      ? String.fromCharCode(0xAC00 + (CHO.indexOf(u.cho === 'l' ? 'r' : u.cho) * 21 + u.ji) * 28 + CODA_J[u.coda || ''])
+      : u.t === 'space' ? ' ' : u.t === 'punct' ? u.ch : '').join('');
+  }
+
+  function toPhonemes(text) {
+    const units = syllableUnits(text, false), plan = prosodyPlan(units), kt = OPT.prosody === 'ktobi';
+    let word = 0, phrase = 0;
+    const out = [];
+    // 3) 음소열
+    let lastWasSound = false, info = null;
+    const push = (p, ci) => { out.push({p, ci, w:word, ph:phrase, info}); lastWasSound = true; };
+    for (const u of units) {
+      if (u.t === 'syl') {
+        info = plan.get(u);
+        let cho = u.cho;
+        if (cho === 'r' && !lastWasSound) cho = 'l';      // 낱말 첫 ㄹ(라디오 등 외래어)은 들리도록 설측음으로
+        if (cho) push(cho, u.ci);
+        vowelSeq(u.jung).forEach(v => push(v, u.ci));
+        if (u.coda) push(u.coda, u.ci);
+      } else if (u.t === 'lat') {
+        info = plan.get(u);
+        push(u.p, u.ci);
+      } else if (u.t === 'space') {
+        if (lastWasSound) {
+          if (!kt || OPT.wordGap > 0) out.push({p:'_', ci:u.ci, w:word, ph:phrase, dur: kt ? OPT.wordGap * 1000 : 70});
+          word++; if (!kt) lastWasSound = false;
+        }
+      } else if (u.t === 'punct') {
+        out.push({p:'|', ci:u.ci, w:word, ph:phrase, q:u.q}); word++; phrase++; lastWasSound = false;
+      }
+    }
+    // 구마다 의문문 여부
+    const qOf = {};
+    out.forEach(o => { if (o.p === '|') qOf[o.ph] = o.q; });
+    out.forEach(o => { o.q = !!qOf[o.ph]; });
+    return out;
+  }
+
+  // ---------------- 음소 → 세그먼트 (포먼트/소음 파라미터)
+  const V = {a:[740,1300,2550], eo:[580,1000,2500], o:[420,820,2450], u:[340,950,2300], eu:[370,1450,2450],
+             i:[290,2250,2950], e:[480,1900,2550], y:[280,2300,3000], w:[320,750,2300]};
+  const VOWEL = p => p in V;
+  const PLACE = {g:'vel',kk:'vel',k:'vel',K:'vel', d:'alv',tt:'alv',t:'alv',T:'alv',
+                 b:'lab',pp:'lab',p:'lab',P:'lab', j:'pal',jj:'pal',ch:'pal'};
+  const NASAL = {m:[260,1100,2300], M:[260,1100,2300], n:[260,1550,2600], N:[260,1550,2600], NG:[260,1900,2500]};
+  const VOICED = p => VOWEL(p) || p in NASAL || ['r','l','L'].includes(p);
+  const DB = [80, 110, 160];
+
+  function locus(place, vf) {
+    if (place === 'lab') return [250, 900, 2200];
+    if (place === 'alv') return [250, 1700, 2700];
+    if (place === 'pal') return [250, 2100, 2900];
+    return vf[1] > 1500 ? [250, 2250, 2600] : [250, 1250, 2200]; // 연구개: 모음에 따라
+  }
+  const BURST = { lab:[1200, 2500], alv:[4200, 3000], pal:[3000, 2200] };
+
+  function toSegments(ph, rate) {
+    const segs = [];
+    const S = (dur, o, src) => { const sg = Object.assign({dur: dur * rate / 1000, av:0, an:0, nm:'band', nc:0, nbw:1,
+      F:null, B:DB, nasal:false, ci:src.ci, w:src.w, ph:src.ph, q:src.q, info:src.info}, o); sg.an *= OPT.ns; segs.push(sg); };
+    const nextVowel = i => { for (let k = i + 1; k < ph.length; k++) { if (VOWEL(ph[k].p) && ph[k].p !== 'y' && ph[k].p !== 'w') return V[ph[k].p]; if (ph[k].p === '|' ) break; }
+                             for (let k = i - 1; k >= 0; k--) if (VOWEL(ph[k].p)) return V[ph[k].p]; return V.eo; };
+    for (let i = 0; i < ph.length; i++) {
+      const o = ph[i], p = o.p, prev = ph[i - 1] ? ph[i - 1].p : '_', next = ph[i + 1] ? ph[i + 1].p : '|';
+      const nv = nextVowel(i);
+      if (p === '_') { S(o.dur ?? 70, {}, o); continue; }
+      if (p === '|') { S(320, {}, o); continue; }
+      if (p === 'y' || p === 'w') { S(45, {av:.8, F:V[p]}, o); continue; }
+      if (VOWEL(p)) {
+        let d = 105;
+        if (['K','T','P','M','N','NG','L'].includes(next)) d = 92;
+        if (OPT.prosody === 'ktobi' && o.info) {
+          // 같은 음절 안의 마지막 모음만 늘인다(이중모음 앞 반모음 제외)
+          const lastV = !ph.slice(i + 1).some(q => q.ci === o.ci && VOWEL(q.p));
+          if (lastV && o.info.ipFinal) d *= OPT.ipLen * (o.info.bt === '?' ? 1.12 : 1);
+          else if (lastV && o.info.apFinal) d *= OPT.apLen;
+        }
+        else if (next === '|' || (next === '_' && ph[i+2] && ph[i+2].p === '|')) d *= 1.7;
+        else if (next === '_') d *= 1.2;
+        S(d, {av:1, F:V[p], B:[90,110,170]}, o); continue;
+      }
+      if (p in NASAL) { S(/[A-Z]/.test(p) ? 85 : 65, {av:.45, F:NASAL[p], B:[90,350,450], nasal:true}, o); continue; }
+      // ㄹ 두 소리: 탄설음 [ɾ] = 혀끝이 잇몸을 한 번 '톡' 치는 짧은 끊김(모음 사이·첫소리),
+      //           설측음 [l] = 혀끝을 붙인 채 옆으로 흘리는 길고 안정된 소리(받침, 받침ㄹ 뒤 첫소리 → [ll])
+      if (p === 'r') { S(26, {av:.08, F:[330,1650,2500], B:[150,250,320]}, o); continue; }
+      if (p === 'L') { S(next === 'l' ? 55 : 72, {av:.78, F:[370,1100,2750], B:[90,160,240]}, o); continue; }
+      if (p === 'l') { S(prev === 'L' ? 55 : 70, {av:.78, F:[370,1150,2800], B:[90,160,240]}, o); continue; }
+      if (p === 's' || p === 'ss') {
+        const pal = nv === V.i || next === 'y' || next === 'i';
+        S(p === 'ss' ? 125 : 100, {an: p === 'ss' ? .45 : .34, nc: pal ? 3600 : 5600, nbw: pal ? 2600 : 3400, F:locus('alv', nv)}, o);
+        S(18, {an:.12, nm:'formant', F:nv}, o); continue;
+      }
+      if (p === 'h') {
+        if (VOICED(prev)) S(45, {av:.3, an:.12, nm:'formant', F:nv}, o);
+        else S(75, {an:.22, nm:'formant', F:nv}, o);
+        continue;
+      }
+      const place = PLACE[p];
+      if (place) {
+        const L = locus(place, nv);
+        if (['K','T','P'].includes(p)) { S(75, {F:L}, o); continue; }   // 받침: 막고 터뜨리지 않음
+        const lax = ['g','d','b','j'].includes(p), tense = ['kk','tt','pp','jj'].includes(p);
+        const affr = place === 'pal';
+        const bf = place === 'vel' ? [L[1], 700] : BURST[place];
+        if (lax && VOICED(prev)) {                                       // 모음 사이 예사소리: 유성음
+          S(38, {av:.12, F:[250, L[1], L[2]]}, o);
+          S(10, {an:.28, nc:bf[0], nbw:bf[1], F:L}, o);
+          if (affr) S(32, {an:.24, nc:3200, nbw:2200, F:L}, o);
+        } else if (lax) {
+          S(45, {F:L}, o); S(10, {an:.32, nc:bf[0], nbw:bf[1], F:L}, o);
+          if (affr) S(38, {an:.26, nc:3200, nbw:2200, F:L}, o);
+          S(30, {an:.14, nm:'formant', F:nv}, o);
+        } else if (tense) {
+          S(95, {F:L}, o); S(10, {an:.45, nc:bf[0], nbw:bf[1], F:L}, o);
+          if (affr) S(42, {an:.32, nc:3200, nbw:2200, F:L}, o);
+        } else {                                                          // 거센소리
+          S(65, {F:L}, o); S(12, {an:.5, nc:bf[0], nbw:bf[1], F:L}, o);
+          if (affr) S(50, {an:.32, nc:3200, nbw:2200, F:L}, o);
+          S(70, {an:.28, nm:'formant', F:nv}, o);
+        }
+        continue;
+      }
+    }
+    // F가 없는 세그먼트(쉼)는 주변 값 유지
+    let lastF = V.eo;
+    for (const s of segs) { if (s.F) lastF = s.F; else s.F = lastF; }
+    return segs;
+  }
+
+  // ---------------- 세그먼트 → 제어 트랙 (조음 결합: 포먼트 스무딩) + 억양
+  function tracks(segs) {
+    const T = [];
+    let t = 0;
+    for (const s of segs) {
+      const n = Math.max(1, Math.round(s.dur / DT));
+      for (let k = 0; k < n; k++) T.push({t, av:s.av, an:s.an, nm:s.nm, nc:s.nc, nbw:s.nbw, F:s.F.slice(), B:s.B,
+                                           nasal:s.nasal, ci:s.ci, w:s.w, ph:s.ph, q:s.q, info:s.info}), t += DT;
+    }
+    const smooth = (get, set, half) => {
+      const v = T.map(get), N = v.length;
+      for (let i = 0; i < N; i++) {
+        let a = 0, wsum = 0;
+        for (let k = -half; k <= half; k++) { const j = i + k; if (j < 0 || j >= N) continue; const w = half + 1 - Math.abs(k); a += v[j] * w; wsum += w; }
+        set(T[i], a / wsum);
+      }
+    };
+    // 쉼 직전 유성음은 서서히 줄인다
+    const nfade = Math.round(OPT.fade / DT);
+    for (let i = 1; i < T.length; i++) {
+      if (T[i].av === 0 && T[i].an === 0 && T[i - 1].av > 0.3) {
+        for (let k = 1; k <= nfade && i - k >= 0; k++) T[i - k].av *= 0.15 + 0.85 * (k / nfade);
+      }
+    }
+    for (let f = 0; f < 3; f++) smooth(x => x.F[f], (x, v) => x.F[f] = v, 6);
+    smooth(x => x.av, (x, v) => x.av = v, 2);
+    smooth(x => x.an, (x, v) => x.an = v, 1);
+    // 억양: 구 단위 하강 + 어절 단위 상승, 문장 끝 하강/의문 상승
+    const span = (key) => { const m = {}; T.forEach(x => { const k = x[key]; if (!(k in m)) m[k] = [x.t, x.t]; m[k][1] = x.t; }); return m; };
+    const W = span('w'), P = span('ph');
+    const lastWordOf = {}; T.forEach(x => { if (x.av > .2) lastWordOf[x.ph] = x.w; });
+    if (OPT.prosody === 'ktobi') {
+      // 음절(같은 운율 정보가 이어지는 구간)별 조절점 → 보간
+      const spans = []; let st = 0;
+      for (let i = 1; i <= T.length; i++) if (i === T.length || T[i].info !== T[st].info) { if (T[st].info) spans.push({s: st, e: i, info: T[st].info}); st = i; }
+      const pts = f0Points(spans);
+      T.forEach((x, i) => { x.f0 = OPT.f0 * Math.pow(2, interpPts(pts, i) / 12); });
+    }
+    else for (const x of T) {
+      const pf = (x.t - P[x.ph][0]) / Math.max(1e-3, P[x.ph][1] - P[x.ph][0]);
+      const wf = (x.t - W[x.w][0]) / Math.max(1e-3, W[x.w][1] - W[x.w][0]);
+      let f0 = OPT.f0 * (1.08 - 0.16 * pf) * (0.94 + 0.14 * wf);
+      if (lastWordOf[x.ph] === x.w) {
+        if (x.q) f0 *= 1 + 0.45 * Math.max(0, (wf - 0.55) / 0.45);
+        else f0 *= 1 - 0.16 * Math.max(0, (wf - 0.45) / 0.55);
+      }
+      x.f0 = f0;
+    }
+    // 반음 양자화(히스테리시스): 기본음이 건반에 붙으면 2·4·8배음은 정확히, 3·6배음은 2센트 오차로 건반 위에 놓인다
+    let cur = null;
+    for (const x of T) {
+      const m = 69 + 12 * Math.log2(x.f0 / 440);
+      if (!OPT.quant) { x.f0q = x.f0; continue; }
+      if (cur === null || Math.abs(m - cur) > 0.85) cur = Math.round(m);
+      x.f0q = hz(cur);
+    }
+    return T;
+  }
+
+  // ---------------- 제어 트랙 → 건반별 에너지 프레임
+  const res = (f, F, B) => { const F2 = F * F; return F2 / Math.sqrt((F2 - f * f) ** 2 + (B * f) ** 2); };
+  function envelope(f, x) {
+    let e = res(f, x.F[0], x.B[0]) * res(f, x.F[1], x.B[1]) * res(f, x.F[2], x.B[2]) * res(f, 3500, 250);
+    if (x.nasal) e *= 0.35 + 0.65 / (1 + ((f - 250) / 120) ** 2);
+    return e;
+  }
+  // 음성 모델 트랙 → 5ms 스텝별 건반 파워
+  function stepsFromTracks(T) {
+    const mOf = f => 69 + 12 * Math.log2(f / 440);
+    const FMAX = KF[NK - 1] * 1.03;                 // 피아노 최고음 근처
+    const foldW = Array.from({length:8}, (_, i) => (0.5 + i / 7) / 8);
+    const noiseG = (f, x) => {
+      if (x.nm === 'band') { const z = (f - x.nc) / (x.nbw / 2); return Math.exp(-0.5 * z * z) * 40; }
+      return envelope(f, x) ** 2 * 0.6;
+    };
+    return T.map(x => {
+      const pw = new Float64Array(NK);
+      if (x.av > 1e-3) {
+        // 유성음: (반음 양자화된) 기본음의 배음마다 성도 공명 엔벨로프로 세기를 정해 건반에 놓는다
+        const f0 = x.f0q;
+        for (let h = 1; h * f0 < FMAX; h++) {
+          const f = h * f0, a = x.av / h * envelope(f, x);
+          const m = mOf(f) - KLO, m0 = Math.floor(m), fr = m - m0;
+          if (m0 >= 0 && m0 < NK) pw[m0] += a * a * (1 - fr);
+          if (m0 + 1 >= 0 && m0 + 1 < NK) pw[m0 + 1] += a * a * fr;
+        }
+      }
+      if (x.an > 1e-3) {
+        // 무성음(소음): 건반 대역폭만큼 에너지 적분
+        for (let k = 0; k < NK; k++) pw[k] += x.an * x.an * noiseG(KF[k], x) * KF[k] * 0.0595 / 100;
+        if (OPT.fold) {
+          // 4.3k~8kHz 소음(ㅅ,ㅊ 등)은 피아노로 낼 수 없으니 최고음 8건반에 접어 넣는다
+          let e = 0; for (let f = FMAX; f < 8000; f += 50) e += noiseG(f, x) * 50;
+          e *= x.an * x.an / 100;
+          for (let i = 0; i < 8; i++) pw[NK - 8 + i] += e * foldW[i];
+        }
+      }
+      return {t: x.t, pw, ci: x.ci, s: x.av + x.an};
+    });
+  }
+
+  // 스텝 → 타건 프레임(OPT.fps) 평균 + 고음 강조 또는 LTAS 보정
+  function keyFrames(steps, eq, pre) {
+    const FPS = OPT.fps;
+    const tEnd = steps.length ? steps[steps.length - 1].t : 0;
+    const nF = Math.ceil(tEnd * FPS) + 2;
+    const P = Array.from({length:nF}, () => new Float64Array(NK));
+    const C = new Float64Array(nF);
+    for (const x of steps) {
+      const fi = Math.floor(x.t * FPS); C[fi]++;
+      for (let k = 0; k < NK; k++) P[fi][k] += x.pw[k];
+    }
+    const E = P.map((pw, i) => {
+      const e = new Float64Array(NK);
+      for (let k = 0; k < NK; k++) {
+        const oct = Math.max(0, Math.log2(KF[k] / 500));
+        e[k] = Math.sqrt(pw[k] / Math.max(1, C[i])) * (eq ? 1 : Math.pow(10, oct * pre / 20));
+      }
+      return e;
+    });
+    // 프레임마다 대표 글자 (자막용)
+    const ci = new Array(nF).fill(-1), vo = new Float64Array(nF);
+    for (const x of steps) { const fi = Math.floor(x.t * FPS); if (x.s > vo[fi]) { vo[fi] = x.s; ci[fi] = x.ci; } }
+    return {E: eq ? equalize(E) : E, ci};
+  }
+
+  // ---------------- 실제 음성(녹음 파일) 분석: YIN 음높이 + 피치 적응 창 스펙트럼 엔벨로프(CheapTrick 방식)
+  function fft(re, im) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit;
+      if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a);
+      for (let i = 0; i < n; i += len) {
+        let cr = 1, ci = 0;
+        for (let k = 0; k < len / 2; k++) {
+          const p = i + k, q = p + len / 2;
+          const tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr;
+          re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti;
+          const nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr;
+        }
+      }
+    }
+  }
+  function stepsFromAudio(x) {             // x: Float32Array, 16kHz mono
+    const SA = 16000, HOP = 80, N = Math.floor(x.length / HOP);
+    const W = 640, TMIN = 32, TMAX = 267;  // 60~500Hz
+    const f0 = new Float64Array(N), dmin = new Float64Array(N).fill(1), en = new Float64Array(N);
+    const d = new Float64Array(TMAX + 2);
+    for (let i = 0; i < N; i++) {
+      const c = i * HOP; let e = 0;
+      for (let j = Math.max(0, c - 160); j < Math.min(x.length, c + 160); j++) e += x[j] * x[j];
+      en[i] = e;
+      if (i % 2) continue;                 // 음높이는 10ms마다
+      const s0 = c - W / 2 - (TMAX >> 1);
+      if (s0 < 0 || s0 + W + TMAX >= x.length) continue;
+      let run = 0; d[0] = 1;
+      for (let tau = 1; tau <= TMAX; tau++) {
+        let acc = 0;
+        for (let j = s0; j < s0 + W; j++) { const v = x[j] - x[j + tau]; acc += v * v; }
+        run += acc; d[tau] = run > 0 ? acc * tau / run : 1;
+      }
+      let best = -1;
+      for (let tau = TMIN; tau < TMAX; tau++) {
+        if (d[tau] < 0.15) { while (tau + 1 < TMAX && d[tau + 1] < d[tau]) tau++; best = tau; break; }
+      }
+      if (best < 0) { let m = 1e9; for (let tau = TMIN; tau < TMAX; tau++) if (d[tau] < m) { m = d[tau]; best = tau; } }
+      const a = d[best - 1], b = d[best], cc = d[best + 1];
+      const sh = (a - cc) / (2 * (a - 2 * b + cc) || 1);
+      f0[i] = SA / (best + (Math.abs(sh) < 1 ? sh : 0)); dmin[i] = b;
+    }
+    for (let i = 1; i < N; i += 2) { f0[i] = f0[i - 1]; dmin[i] = dmin[i - 1]; }
+    let emax = 0; for (const v of en) emax = Math.max(emax, v);
+    const voiced = new Uint8Array(N);
+    for (let i = 0; i < N; i++) voiced[i] = f0[i] > 0 && dmin[i] < 0.3 && en[i] > emax * 1e-4 ? 1 : 0;
+    // 짧은 유/무성 깜빡임 제거 + 음높이 중앙값 필터
+    for (let i = 2; i < N - 2; i++) { const s = voiced[i-2] + voiced[i-1] + voiced[i+1] + voiced[i+2]; if (!voiced[i] && s >= 4) voiced[i] = 1; if (voiced[i] && s <= 1) voiced[i] = 0; }
+    const f0m = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      if (!voiced[i]) continue;
+      const w = []; for (let j = i - 4; j <= i + 4; j++) if (j >= 0 && j < N && voiced[j]) w.push(f0[j]);
+      w.sort((p, q) => p - q); f0m[i] = w[w.length >> 1];
+    }
+    // 스텝마다 스펙트럼
+    const NF = 1024, df = SA / NF, NB = NF / 2 + 1;
+    const re = new Float64Array(NF), im = new Float64Array(NF), Pw = new Float64Array(NB), cs = new Float64Array(NB + 1);
+    const FMAX = KF[NK - 1] * 1.03, foldW = Array.from({length:8}, (_, i) => (0.5 + i / 7) / 8);
+    const steps = []; let cur = null;
+    for (let i = 0; i < N; i++) {
+      const c = i * HOP, v = voiced[i];
+      const L = v ? Math.min(NF, Math.round(3 * SA / f0m[i])) : 320;
+      re.fill(0); im.fill(0); let w2 = 0;
+      for (let j = 0; j < L; j++) {
+        const s = c - (L >> 1) + j; const w = 0.5 - 0.5 * Math.cos(2 * Math.PI * (j + 0.5) / L);
+        re[j] = (s >= 0 && s < x.length ? x[s] : 0) * w; w2 += w * w;
+      }
+      fft(re, im);
+      for (let b = 0; b < NB; b++) Pw[b] = (re[b] * re[b] + im[b] * im[b]) / w2;
+      cs[0] = 0; for (let b = 0; b < NB; b++) cs[b + 1] = cs[b] + Pw[b];
+      const hw = Math.max(1, (v ? f0m[i] : 60) / df / 2);
+      const Ss = f => { const b = f / df, lo = Math.max(0, Math.floor(b - hw)), hi = Math.min(NB, Math.ceil(b + hw) + 1); return (cs[hi] - cs[lo]) / Math.max(1, hi - lo); };
+      const apOf = f => v ? Math.min(1, Math.max(0.02, dmin[i] * 1.5 + 0.9 * Math.min(1, Math.max(0, (f - 2500) / 4500)))) : 1;
+      const pw = new Float64Array(NK);
+      if (v) {
+        const m = 69 + 12 * Math.log2(f0m[i] / 440);
+        if (cur === null || Math.abs(m - cur) > 0.85) cur = Math.round(m);
+        const fq = hz(cur);
+        for (let h = 1; h * fq < FMAX; h++) {
+          const f = h * fq, p = Ss(f) * (1 - apOf(f)) * f0m[i];
+          const mm = 69 + 12 * Math.log2(f / 440) - KLO, m0 = Math.floor(mm), fr = mm - m0;
+          if (m0 >= 0 && m0 < NK) pw[m0] += p * (1 - fr);
+          if (m0 + 1 >= 0 && m0 + 1 < NK) pw[m0 + 1] += p * fr;
+        }
+      } else cur = null;
+      for (let k = 0; k < NK; k++) pw[k] += Ss(KF[k]) * apOf(KF[k]) * KF[k] * 0.0595;
+      if (OPT.fold) {
+        let e = 0; for (let b = Math.ceil(FMAX / df); b < NB; b++) e += Pw[b] * apOf(b * df);
+        for (let q = 0; q < 8; q++) pw[NK - 8 + q] += e * foldW[q];
+      }
+      steps.push({t: i * DT, pw, ci: -1, s: en[i]});
+    }
+    return steps;
+  }
+
+  // 사람 음성(배음 타깃 + 9dB/oct 강조)에서 측정한 건반별 LTAS 기준 모양(dB, A1~C8)
+  const LTAS_REF = [-48.3,-48.0,-47.7,-47.8,-47.5,-47.3,-47.0,-46.7,-46.4,-46.1,-46.0,-45.7,-45.3,-44.7,-44.0,-42.7,-40.7,-37.5,-33.8,-30.9,-28.0,-25.6,-24.0,-23.4,-20.3,-18.3,-16.7,-15.8,-14.5,-15.3,-16.3,-18.2,-19.9,-21.8,-22.5,-23.5,-21.2,-19.0,-17.1,-16.1,-13.7,-14.2,-15.4,-15.2,-14.8,-15.1,-14.8,-13.9,-14.6,-15.7,-16.7,-18.0,-18.6,-19.2,-19.9,-19.7,-18.8,-18.2,-17.1,-14.9,-13.0,-11.4,-9.2,-7.7,-7.0,-6.8,-6.4,-6.4,-5.7,-4.9,-4.1,-3.6,-3.0,-2.2,-1.6,-0.8];
+  function equalize(E) {
+    let fmax = 0; const fr = E.map(e => { let m = 0; for (const v of e) m = Math.max(m, v); fmax = Math.max(fmax, m); return m; });
+    const L = new Float64Array(NK); let n = 0;
+    E.forEach((e, i) => { if (fr[i] > fmax * 0.0178) { n++; for (let k = 0; k < NK; k++) L[k] += e[k] * e[k]; } }); // -35dB 이상 프레임
+    let lmax = 1e-20; for (let k = 0; k < NK; k++) { L[k] = Math.sqrt(L[k] / Math.max(1, n)); lmax = Math.max(lmax, L[k]); }
+    const ldb = Array.from(L, v => 20 * Math.log10(v / lmax + 1e-9));
+    const g = new Float64Array(NK);
+    for (let k = 0; k < NK; k++) {
+      let a = 0, c = 0; for (let j = k - 2; j <= k + 2; j++) { const jj = Math.min(NK - 1, Math.max(0, j)); a += ldb[jj]; c++; }
+      g[k] = Math.pow(10, Math.min(40, Math.max(-15, LTAS_REF[k] - a / c)) / 20);
+    }
+    return E.map(e => e.map((v, k) => v * g[k]));
+  }
+
+  // ---------------- 피아노 음 배음 템플릿 (합성 피아노와 같은 배음·비조화성) + NNLS(좌표 하강)
+  const TPL = (() => {
+    const D = Array.from({length:NK}, () => new Float64Array(NK));
+    for (let j = 0; j < NK; j++) {
+      const m = KEYS[j], f0 = hz(m), B = 0.00008 * Math.pow(2, (m - 21) / 24);
+      for (let n = 1; n <= 18; n++) {
+        const fn = n * f0 * Math.sqrt(1 + B * n * n);
+        if (fn > 44100 * 0.45) break;
+        const a = (1 / Math.pow(n, 1.2)) * (n === 2 ? 1.15 : 1);
+        const x = 69 + 12 * Math.log2(fn / 440) - KLO, i0 = Math.floor(x), fr = x - i0;
+        if (i0 >= 0 && i0 < NK) D[j][i0] += a * a * (1 - fr);
+        if (i0 + 1 >= 0 && i0 + 1 < NK) D[j][i0 + 1] += a * a * fr;
+      }
+      let nrm = 0;
+      for (let i = 0; i < NK; i++) { D[j][i] = Math.sqrt(D[j][i]); nrm += D[j][i] ** 2; }
+      nrm = Math.sqrt(nrm); for (let i = 0; i < NK; i++) D[j][i] /= nrm;
+    }
+    return D; // D[note][keyBin]
+  })();
+  // 실제 피아노 음원(tonejs-instruments, CC BY 3.0) 76음에서 측정: 건반 대역별 배음 분포(희소), 진폭 감쇠율(1/s), 음량 보정
+  const PIANO_M = {tpl:[[[0,0.03],[1,0.023],[2,0.015],[4,0.015],[5,0.018],[6,0.017],[7,0.011],[8,0.005],[9,0.009],[10,0.081],[11,0.373],[12,0.581],[13,0.36],[14,0.07],[15,0.016],[16,0.009],[17,0.019],[18,0.108],[19,0.211],[20,0.092],[21,0.005],[22,0.006],[23,0.085],[24,0.218],[25,0.062],[26,0.008],[27,0.051],[28,0.098],[29,0.016],[30,0.033],[31,0.106],[32,0.025],[33,0.224],[34,0.294],[35,0.014],[36,0.041],[37,0.022],[38,0.086],[39,0.048],[40,0.098],[41,0.042],[42,0.05],[43,0.152],[44,0.066],[45,0.073],[46,0.09],[47,0.076],[48,0.019],[49,0.007],[50,0.027],[51,0.028],[52,0.026],[53,0.029],[54,0.046],[55,0.05],[56,0.039],[57,0.035],[58,0.066],[59,0.044],[60,0.034],[61,0.011],[62,0.02],[63,0.034],[64,0.023],[65,0.01],[67,0.006],[68,0.012]],[[0,0.033],[1,0.049],[2,0.032],[3,0.022],[4,0.01],[5,0.015],[6,0.014],[7,0.007],[10,0.015],[11,0.067],[12,0.39],[13,0.566],[14,0.286],[15,0.028],[16,0.007],[17,0.017],[18,0.024],[19,0.098],[20,0.201],[21,0.08],[22,0.008],[23,0.006],[24,0.113],[25,0.241],[26,0.059],[27,0.006],[28,0.093],[29,0.17],[30,0.026],[31,0.058],[32,0.195],[33,0.041],[34,0.256],[35,0.336],[36,0.011],[37,0.032],[38,0.008],[39,0.007],[40,0.043],[41,0.094],[42,0.049],[43,0.053],[44,0.107],[45,0.071],[46,0.061],[47,0.04],[48,0.05],[49,0.011],[51,0.007],[52,0.009],[53,0.025],[54,0.011],[55,0.013],[56,0.009],[57,0.016],[58,0.015],[59,0.009],[60,0.009]],[[1,0.053],[2,0.038],[3,0.037],[4,0.016],[5,0.02],[6,0.019],[7,0.011],[9,0.005],[12,0.024],[13,0.242],[14,0.488],[15,0.193],[16,0.011],[17,0.012],[18,0.031],[19,0.022],[20,0.075],[21,0.156],[22,0.058],[23,0.005],[24,0.006],[25,0.053],[26,0.126],[27,0.032],[29,0.1],[30,0.196],[31,0.029],[32,0.193],[33,0.644],[34,0.153],[35,0.071],[36,0.094],[37,0.006],[38,0.021],[39,0.011],[40,0.06],[41,0.053],[42,0.119],[43,0.055],[44,0.056],[45,0.055],[46,0.077],[47,0.096],[48,0.115],[49,0.009],[50,0.005],[52,0.013],[53,0.017],[54,0.034],[55,0.022],[56,0.037],[57,0.036],[58,0.011],[59,0.006],[60,0.022],[61,0.013],[62,0.011],[65,0.005]],[[2,0.099],[3,0.173],[4,0.09],[5,0.05],[6,0.03],[7,0.018],[8,0.005],[9,0.006],[11,0.005],[12,0.013],[13,0.024],[14,0.192],[15,0.336],[16,0.164],[17,0.017],[18,0.025],[19,0.025],[20,0.011],[21,0.046],[22,0.094],[23,0.038],[24,0.013],[25,0.016],[26,0.068],[27,0.183],[28,0.058],[30,0.027],[31,0.063],[32,0.01],[33,0.194],[34,0.727],[35,0.166],[36,0.109],[37,0.149],[38,0.008],[39,0.013],[40,0.007],[41,0.048],[42,0.08],[43,0.196],[44,0.038],[45,0.037],[46,0.061],[47,0.062],[48,0.063],[49,0.063],[50,0.02],[51,0.015],[52,0.007],[53,0.033],[54,0.026],[55,0.03],[56,0.05],[57,0.064],[58,0.055],[59,0.013],[60,0.013],[61,0.027],[62,0.02],[63,0.018],[64,0.005],[65,0.005],[66,0.008]],[[3,0.245],[4,0.397],[5,0.227],[6,0.129],[7,0.036],[8,0.011],[9,0.007],[10,0.007],[11,0.011],[12,0.017],[13,0.023],[14,0.034],[15,0.231],[16,0.402],[17,0.17],[18,0.035],[19,0.022],[20,0.01],[21,0.01],[22,0.124],[23,0.294],[24,0.111],[25,0.019],[26,0.008],[27,0.13],[28,0.331],[29,0.093],[30,0.005],[31,0.113],[32,0.223],[33,0.025],[34,0.096],[35,0.345],[36,0.062],[37,0.044],[38,0.056],[39,0.009],[40,0.032],[41,0.009],[42,0.038],[43,0.013],[44,0.025],[45,0.037],[46,0.038],[47,0.03],[48,0.012],[49,0.016],[50,0.027],[51,0.049],[52,0.007],[53,0.007],[54,0.014],[55,0.013],[56,0.012],[57,0.036],[58,0.033],[59,0.008],[62,0.006]],[[4,0.351],[5,0.37],[6,0.316],[7,0.115],[8,0.012],[11,0.007],[12,0.019],[13,0.022],[14,0.019],[15,0.019],[16,0.192],[17,0.363],[18,0.155],[19,0.024],[20,0.009],[23,0.146],[24,0.398],[25,0.117],[28,0.085],[29,0.225],[30,0.061],[32,0.149],[33,0.294],[34,0.033],[35,0.058],[36,0.215],[37,0.048],[38,0.014],[39,0.018],[41,0.011],[43,0.009],[44,0.028],[45,0.064],[46,0.006],[47,0.008],[48,0.033],[49,0.044],[50,0.039],[51,0.033],[52,0.044],[53,0.026],[54,0.008],[55,0.006],[56,0.005],[57,0.005],[58,0.013],[59,0.02],[60,0.017],[61,0.007],[64,0.005],[65,0.005]],[[5,0.389],[6,0.427],[7,0.335],[8,0.057],[9,0.008],[10,0.006],[11,0.007],[12,0.008],[13,0.014],[14,0.023],[15,0.01],[16,0.012],[17,0.189],[18,0.426],[19,0.155],[20,0.018],[21,0.006],[22,0.008],[23,0.008],[24,0.115],[25,0.311],[26,0.103],[29,0.055],[30,0.164],[31,0.039],[33,0.142],[34,0.288],[35,0.03],[36,0.033],[37,0.119],[38,0.026],[39,0.078],[40,0.107],[42,0.011],[43,0.007],[44,0.039],[45,0.036],[46,0.082],[47,0.037],[48,0.038],[49,0.031],[50,0.047],[51,0.041],[52,0.028],[53,0.013],[56,0.008],[59,0.008],[60,0.006],[61,0.005]],[[6,0.131],[7,0.192],[8,0.141],[9,0.009],[10,0.009],[11,0.009],[12,0.013],[13,0.017],[14,0.012],[15,0.015],[16,0.008],[17,0.021],[18,0.327],[19,0.674],[20,0.301],[21,0.012],[23,0.006],[24,0.01],[25,0.132],[26,0.396],[27,0.113],[30,0.043],[31,0.136],[32,0.032],[34,0.06],[35,0.122],[36,0.006],[37,0.035],[38,0.138],[39,0.028],[40,0.081],[41,0.114],[43,0.016],[44,0.006],[45,0.031],[46,0.011],[47,0.019],[48,0.017],[49,0.018],[50,0.018],[51,0.026],[52,0.022],[54,0.007],[55,0.013],[56,0.006],[57,0.007],[58,0.005],[60,0.007],[61,0.008]],[[7,0.236],[8,0.371],[9,0.242],[10,0.022],[11,0.005],[12,0.01],[13,0.014],[14,0.012],[15,0.02],[16,0.009],[17,0.009],[18,0.04],[19,0.249],[20,0.573],[21,0.254],[22,0.011],[23,0.005],[25,0.011],[26,0.134],[27,0.352],[28,0.11],[31,0.055],[32,0.195],[33,0.043],[35,0.087],[36,0.189],[37,0.021],[38,0.019],[39,0.085],[40,0.018],[41,0.049],[42,0.069],[43,0.006],[44,0.026],[45,0.008],[46,0.053],[47,0.047],[48,0.122],[49,0.041],[50,0.043],[51,0.022],[52,0.03],[53,0.034],[54,0.043],[55,0.063],[56,0.015],[57,0.006],[58,0.006],[59,0.005],[60,0.012],[61,0.009],[62,0.009]],[[8,0.245],[9,0.399],[10,0.222],[11,0.008],[12,0.016],[13,0.025],[14,0.017],[15,0.008],[16,0.007],[17,0.012],[18,0.014],[19,0.026],[20,0.174],[21,0.372],[22,0.142],[23,0.006],[24,0.012],[25,0.007],[26,0.005],[27,0.193],[28,0.529],[29,0.161],[32,0.092],[33,0.281],[34,0.06],[36,0.047],[37,0.1],[38,0.008],[39,0.057],[40,0.266],[41,0.039],[42,0.042],[43,0.058],[45,0.02],[47,0.005],[48,0.012],[49,0.031],[50,0.022],[51,0.023],[53,0.065],[54,0.052],[55,0.018],[56,0.054],[57,0.012],[58,0.005],[60,0.012],[61,0.006],[62,0.006],[63,0.008]],[[9,0.217],[10,0.376],[11,0.219],[12,0.021],[13,0.018],[14,0.02],[15,0.015],[16,0.01],[17,0.023],[18,0.021],[19,0.021],[20,0.012],[21,0.13],[22,0.307],[23,0.122],[24,0.019],[27,0.006],[28,0.196],[29,0.621],[30,0.202],[31,0.005],[33,0.04],[34,0.147],[35,0.034],[37,0.074],[38,0.173],[39,0.017],[40,0.038],[41,0.238],[42,0.05],[43,0.111],[44,0.169],[45,0.005],[46,0.027],[47,0.006],[48,0.023],[49,0.014],[50,0.037],[51,0.005],[52,0.006],[53,0.023],[54,0.018],[55,0.021],[56,0.032],[57,0.022],[58,0.007],[60,0.01],[61,0.009],[62,0.009],[63,0.011],[64,0.016],[65,0.016],[66,0.008]],[[10,0.264],[11,0.412],[12,0.221],[13,0.114],[14,0.076],[15,0.035],[16,0.013],[17,0.023],[18,0.022],[19,0.02],[20,0.015],[21,0.015],[22,0.208],[23,0.487],[24,0.18],[25,0.016],[26,0.014],[27,0.015],[28,0.011],[29,0.1],[30,0.355],[31,0.102],[32,0.006],[33,0.006],[34,0.066],[35,0.274],[36,0.06],[38,0.016],[39,0.041],[41,0.038],[42,0.225],[43,0.054],[44,0.133],[45,0.203],[46,0.007],[47,0.043],[48,0.012],[49,0.111],[50,0.039],[51,0.071],[52,0.032],[53,0.037],[54,0.005],[55,0.019],[56,0.029],[57,0.046],[58,0.029],[59,0.018],[60,0.021],[61,0.015],[62,0.025],[63,0.02],[64,0.016],[65,0.024],[66,0.014]],[[11,0.233],[12,0.365],[13,0.239],[14,0.073],[15,0.025],[16,0.008],[17,0.009],[18,0.014],[19,0.011],[20,0.007],[22,0.009],[23,0.231],[24,0.659],[25,0.209],[26,0.007],[27,0.005],[28,0.007],[30,0.113],[31,0.404],[32,0.111],[35,0.023],[36,0.093],[37,0.022],[39,0.008],[40,0.019],[43,0.022],[44,0.006],[45,0.059],[46,0.09],[48,0.011],[50,0.016],[51,0.008],[52,0.025],[53,0.028],[54,0.032],[55,0.017],[56,0.018],[57,0.026],[58,0.037],[59,0.011],[60,0.009],[62,0.008],[63,0.012],[64,0.007],[65,0.012],[66,0.008],[67,0.008],[70,0.005]],[[12,0.426],[13,0.686],[14,0.398],[15,0.052],[16,0.007],[18,0.007],[19,0.013],[20,0.006],[21,0.005],[22,0.009],[23,0.009],[24,0.065],[25,0.188],[26,0.068],[27,0.005],[28,0.005],[31,0.06],[32,0.233],[33,0.057],[36,0.044],[37,0.16],[38,0.036],[40,0.074],[41,0.175],[43,0.012],[44,0.076],[45,0.016],[46,0.013],[47,0.019],[49,0.032],[50,0.007],[51,0.045],[52,0.015],[53,0.021],[54,0.017],[55,0.02],[56,0.014],[57,0.012],[58,0.023],[59,0.041],[60,0.036],[61,0.009],[63,0.005],[64,0.013],[65,0.009],[66,0.009],[67,0.009]],[[13,0.12],[14,0.16],[15,0.066],[16,0.01],[17,0.016],[18,0.016],[19,0.01],[21,0.006],[22,0.011],[23,0.007],[24,0.012],[25,0.244],[26,0.768],[27,0.226],[30,0.005],[31,0.006],[32,0.041],[33,0.15],[34,0.04],[36,0.005],[37,0.076],[38,0.327],[39,0.072],[41,0.059],[42,0.152],[43,0.01],[44,0.009],[45,0.063],[46,0.015],[47,0.074],[48,0.117],[49,0.006],[50,0.054],[51,0.012],[52,0.109],[53,0.055],[54,0.163],[55,0.022],[56,0.026],[57,0.058],[58,0.028],[59,0.022],[60,0.028],[61,0.067],[62,0.051],[63,0.026],[64,0.01],[65,0.01],[66,0.009],[67,0.007],[68,0.016],[69,0.019],[71,0.006],[73,0.008]],[[14,0.065],[15,0.143],[16,0.087],[17,0.012],[18,0.017],[19,0.015],[20,0.006],[22,0.008],[23,0.006],[24,0.008],[25,0.011],[26,0.254],[27,0.731],[28,0.245],[29,0.007],[30,0.006],[31,0.006],[32,0.005],[33,0.063],[34,0.304],[35,0.085],[37,0.005],[38,0.071],[39,0.346],[40,0.076],[42,0.046],[43,0.118],[44,0.006],[46,0.031],[47,0.009],[48,0.084],[49,0.137],[51,0.019],[52,0.005],[53,0.118],[54,0.044],[55,0.071],[56,0.033],[57,0.041],[58,0.039],[59,0.025],[60,0.024],[61,0.021],[62,0.016],[63,0.027],[64,0.015],[65,0.007],[66,0.014],[67,0.014],[68,0.009],[69,0.018],[70,0.008]],[[15,0.071],[16,0.14],[17,0.077],[18,0.016],[19,0.008],[21,0.006],[22,0.012],[23,0.006],[24,0.009],[25,0.008],[26,0.007],[27,0.259],[28,0.715],[29,0.221],[30,0.011],[31,0.008],[32,0.005],[33,0.007],[34,0.072],[35,0.332],[36,0.082],[37,0.007],[38,0.007],[39,0.044],[40,0.231],[41,0.039],[43,0.088],[44,0.222],[45,0.012],[46,0.026],[47,0.203],[48,0.046],[49,0.106],[50,0.166],[52,0.03],[53,0.006],[54,0.081],[55,0.03],[56,0.053],[57,0.043],[58,0.054],[59,0.017],[60,0.011],[61,0.014],[62,0.029],[63,0.051],[64,0.033],[65,0.017],[66,0.006],[67,0.006],[68,0.009],[69,0.007],[70,0.016]],[[16,0.208],[17,0.44],[18,0.219],[19,0.013],[22,0.009],[27,0.011],[28,0.223],[29,0.655],[30,0.204],[31,0.011],[32,0.006],[33,0.007],[34,0.007],[35,0.087],[36,0.391],[37,0.1],[40,0.016],[41,0.087],[42,0.018],[44,0.016],[45,0.042],[47,0.007],[48,0.066],[49,0.017],[50,0.029],[51,0.045],[53,0.017],[55,0.018],[56,0.007],[57,0.011],[58,0.031],[59,0.04],[60,0.013],[61,0.007],[62,0.008],[63,0.021],[64,0.043],[65,0.014]],[[17,0.238],[18,0.565],[19,0.212],[20,0.011],[21,0.005],[22,0.007],[27,0.009],[28,0.013],[29,0.161],[30,0.535],[31,0.151],[32,0.006],[33,0.006],[34,0.005],[35,0.005],[36,0.099],[37,0.421],[38,0.106],[41,0.037],[42,0.163],[43,0.031],[45,0.012],[46,0.031],[48,0.008],[49,0.082],[50,0.02],[51,0.031],[52,0.05],[54,0.033],[55,0.008],[56,0.019],[57,0.01],[58,0.033],[59,0.006],[60,0.008],[62,0.015],[63,0.018],[64,0.012],[65,0.008],[66,0.008],[67,0.005],[69,0.006],[70,0.005]],[[18,0.205],[19,0.396],[20,0.159],[21,0.01],[22,0.007],[25,0.006],[26,0.006],[27,0.005],[28,0.008],[29,0.017],[30,0.192],[31,0.651],[32,0.173],[33,0.01],[34,0.006],[35,0.005],[37,0.095],[38,0.449],[39,0.104],[42,0.031],[43,0.15],[44,0.03],[46,0.034],[47,0.09],[49,0.008],[50,0.074],[51,0.017],[52,0.025],[53,0.042],[55,0.008],[57,0.071],[58,0.033],[59,0.102],[60,0.013],[61,0.015],[62,0.027],[63,0.019],[64,0.017],[65,0.009],[66,0.047],[67,0.021],[71,0.008],[72,0.005]],[[19,0.197],[20,0.429],[21,0.2],[22,0.02],[23,0.009],[24,0.01],[25,0.01],[26,0.011],[27,0.01],[28,0.016],[29,0.021],[30,0.033],[31,0.13],[32,0.438],[33,0.103],[34,0.017],[35,0.008],[36,0.009],[37,0.014],[38,0.092],[39,0.447],[40,0.1],[43,0.071],[44,0.389],[45,0.074],[47,0.039],[48,0.104],[50,0.007],[51,0.052],[52,0.012],[53,0.055],[54,0.091],[56,0.076],[57,0.021],[58,0.225],[59,0.091],[60,0.158],[61,0.017],[62,0.02],[63,0.094],[64,0.053],[65,0.034],[66,0.05],[67,0.033],[68,0.023],[69,0.014],[70,0.006],[72,0.01],[73,0.008],[75,0.007]],[[20,0.119],[21,0.283],[22,0.116],[23,0.009],[25,0.005],[28,0.005],[29,0.007],[30,0.011],[31,0.008],[32,0.225],[33,0.815],[34,0.207],[35,0.005],[39,0.045],[40,0.307],[41,0.064],[44,0.02],[45,0.114],[46,0.024],[48,0.032],[49,0.091],[52,0.061],[53,0.016],[54,0.028],[55,0.049],[57,0.033],[58,0.011],[59,0.014],[60,0.006],[61,0.008],[62,0.006],[63,0.008],[64,0.024],[65,0.014],[66,0.007],[68,0.015],[69,0.009]],[[21,0.092],[22,0.194],[23,0.067],[24,0.007],[25,0.009],[26,0.013],[27,0.014],[28,0.01],[29,0.005],[30,0.011],[31,0.01],[32,0.005],[33,0.206],[34,0.832],[35,0.199],[38,0.005],[40,0.038],[41,0.241],[42,0.051],[45,0.041],[46,0.251],[47,0.05],[49,0.036],[50,0.102],[53,0.071],[54,0.02],[55,0.077],[56,0.137],[58,0.027],[59,0.009],[60,0.016],[61,0.007],[62,0.026],[63,0.005],[64,0.005],[66,0.007],[67,0.01],[68,0.007],[69,0.005]],[[22,0.198],[23,0.473],[24,0.182],[25,0.013],[27,0.005],[28,0.005],[29,0.005],[30,0.008],[31,0.007],[34,0.176],[35,0.739],[36,0.162],[41,0.043],[42,0.253],[43,0.061],[46,0.014],[47,0.093],[48,0.019],[50,0.023],[51,0.067],[54,0.089],[55,0.026],[56,0.011],[57,0.021],[59,0.066],[60,0.023],[61,0.02],[62,0.009],[63,0.031],[64,0.01],[65,0.012],[66,0.013],[67,0.01],[68,0.007]],[[23,0.292],[24,0.799],[25,0.238],[26,0.008],[27,0.008],[28,0.008],[29,0.008],[30,0.011],[31,0.007],[32,0.005],[34,0.008],[35,0.092],[36,0.366],[37,0.085],[38,0.005],[42,0.029],[43,0.167],[44,0.039],[47,0.015],[48,0.1],[49,0.021],[51,0.028],[52,0.081],[55,0.075],[56,0.022],[57,0.045],[58,0.083],[60,0.049],[61,0.018],[62,0.035],[63,0.017],[64,0.02],[65,0.011],[66,0.017],[67,0.005],[68,0.005],[69,0.005],[70,0.007],[71,0.009],[72,0.008],[73,0.006]],[[24,0.276],[25,0.641],[26,0.17],[27,0.006],[28,0.009],[29,0.01],[30,0.009],[31,0.008],[32,0.005],[33,0.005],[34,0.007],[35,0.011],[36,0.172],[37,0.579],[38,0.116],[43,0.054],[44,0.261],[45,0.045],[48,0.02],[49,0.1],[50,0.011],[52,0.04],[53,0.102],[56,0.067],[57,0.015],[58,0.027],[59,0.045],[61,0.022],[62,0.007],[63,0.014],[64,0.006],[65,0.026],[66,0.005],[68,0.005],[69,0.011],[70,0.017]],[[25,0.243],[26,0.795],[27,0.25],[28,0.009],[29,0.007],[30,0.007],[31,0.008],[32,0.006],[33,0.005],[34,0.008],[35,0.008],[36,0.009],[37,0.089],[38,0.375],[39,0.081],[44,0.006],[45,0.031],[46,0.007],[49,0.006],[50,0.045],[51,0.009],[53,0.054],[54,0.175],[57,0.059],[58,0.019],[59,0.093],[60,0.183],[62,0.063],[63,0.026],[64,0.018],[65,0.009],[66,0.036],[67,0.012],[68,0.009],[69,0.012],[70,0.01],[71,0.009],[74,0.007],[75,0.007]],[[26,0.231],[27,0.687],[28,0.239],[29,0.007],[30,0.007],[31,0.008],[32,0.007],[34,0.006],[35,0.008],[36,0.009],[37,0.009],[38,0.12],[39,0.542],[40,0.107],[45,0.018],[46,0.138],[47,0.031],[50,0.022],[51,0.18],[52,0.036],[54,0.025],[55,0.086],[58,0.06],[59,0.02],[60,0.029],[61,0.061],[63,0.131],[64,0.057],[65,0.053],[66,0.03],[67,0.023],[68,0.011],[69,0.016],[70,0.008],[71,0.009],[72,0.015],[74,0.008],[75,0.006]],[[27,0.227],[28,0.69],[29,0.234],[30,0.005],[31,0.005],[32,0.007],[33,0.006],[35,0.006],[36,0.007],[37,0.008],[38,0.008],[39,0.104],[40,0.548],[41,0.089],[46,0.018],[47,0.138],[48,0.031],[51,0.015],[52,0.184],[53,0.033],[55,0.025],[56,0.086],[59,0.061],[60,0.021],[61,0.03],[62,0.063],[64,0.13],[65,0.057],[66,0.053],[67,0.03],[68,0.023],[69,0.011],[70,0.016],[71,0.009],[72,0.009],[73,0.014],[75,0.008]],[[28,0.23],[29,0.699],[30,0.222],[31,0.007],[32,0.006],[35,0.005],[36,0.005],[37,0.005],[38,0.005],[40,0.099],[41,0.531],[42,0.099],[47,0.023],[48,0.182],[49,0.042],[52,0.007],[53,0.072],[54,0.015],[56,0.031],[57,0.111],[60,0.154],[61,0.056],[62,0.05],[63,0.108],[65,0.092],[66,0.044],[67,0.009],[68,0.006],[69,0.016],[70,0.011],[71,0.021],[72,0.014],[73,0.013]],[[29,0.276],[30,0.891],[31,0.241],[32,0.005],[33,0.006],[34,0.008],[36,0.005],[37,0.006],[38,0.006],[41,0.036],[42,0.179],[43,0.039],[48,0.006],[49,0.059],[50,0.014],[53,0.011],[54,0.13],[55,0.027],[57,0.021],[58,0.075],[61,0.02],[62,0.008],[63,0.024],[64,0.056],[66,0.04],[67,0.021],[68,0.026],[69,0.017],[70,0.033],[71,0.016],[72,0.006],[73,0.009],[74,0.008]],[[30,0.256],[31,0.858],[32,0.22],[42,0.056],[43,0.292],[44,0.062],[49,0.01],[50,0.098],[51,0.023],[54,0.006],[55,0.193],[56,0.044],[58,0.012],[59,0.046],[62,0.054],[63,0.022],[65,0.006],[67,0.022],[68,0.012],[71,0.011],[72,0.006]],[[31,0.202],[32,0.779],[33,0.196],[34,0.016],[35,0.008],[36,0.006],[37,0.01],[38,0.01],[39,0.005],[41,0.005],[43,0.092],[44,0.509],[45,0.095],[50,0.011],[51,0.11],[52,0.025],[56,0.019],[57,0.005],[59,0.013],[60,0.05],[63,0.1],[64,0.041],[65,0.017],[66,0.043],[68,0.073],[69,0.041],[74,0.005]],[[32,0.271],[33,0.925],[34,0.226],[44,0.022],[45,0.115],[46,0.022],[52,0.055],[53,0.011],[57,0.035],[58,0.009],[61,0.021],[64,0.024],[65,0.011],[67,0.011],[69,0.005]],[[33,0.186],[34,0.854],[35,0.228],[36,0.014],[37,0.015],[38,0.011],[41,0.005],[44,0.006],[45,0.028],[46,0.169],[47,0.036],[52,0.021],[53,0.352],[54,0.09],[58,0.082],[59,0.023],[61,0.011],[62,0.083],[63,0.005],[65,0.038],[66,0.019],[67,0.011],[68,0.037],[70,0.045],[71,0.03]],[[34,0.19],[35,0.711],[36,0.145],[37,0.029],[38,0.027],[39,0.012],[40,0.007],[41,0.006],[42,0.005],[43,0.005],[44,0.006],[45,0.006],[46,0.078],[47,0.531],[48,0.109],[49,0.005],[50,0.006],[53,0.016],[54,0.274],[55,0.07],[59,0.146],[60,0.042],[62,0.012],[63,0.09],[64,0.008],[66,0.123],[67,0.063],[68,0.013],[69,0.053],[71,0.024],[72,0.017]],[[35,0.223],[36,0.865],[37,0.196],[38,0.012],[39,0.007],[40,0.005],[41,0.005],[47,0.047],[48,0.337],[49,0.072],[55,0.097],[56,0.028],[60,0.119],[61,0.038],[63,0.009],[64,0.106],[65,0.011],[67,0.041],[68,0.022],[70,0.014],[72,0.039],[73,0.03],[74,0.013],[75,0.013]],[[36,0.204],[37,0.87],[38,0.224],[39,0.006],[40,0.006],[41,0.005],[48,0.038],[49,0.348],[50,0.074],[56,0.079],[57,0.023],[61,0.088],[62,0.031],[65,0.039],[66,0.007],[68,0.066],[69,0.039],[71,0.009],[73,0.011],[74,0.009]],[[37,0.191],[38,0.863],[39,0.194],[40,0.014],[41,0.011],[42,0.007],[44,0.005],[48,0.005],[49,0.029],[50,0.229],[51,0.049],[57,0.225],[58,0.068],[62,0.215],[63,0.077],[66,0.107],[67,0.021],[69,0.039],[70,0.024],[72,0.05],[73,0.009],[74,0.02],[75,0.018]],[[38,0.19],[39,0.933],[40,0.209],[41,0.009],[42,0.006],[49,0.006],[50,0.016],[51,0.128],[52,0.026],[58,0.085],[59,0.027],[63,0.124],[64,0.046],[67,0.069],[68,0.018],[70,0.029],[71,0.019],[73,0.016],[74,0.005],[75,0.017]],[[39,0.156],[40,0.957],[41,0.187],[42,0.008],[51,0.005],[52,0.052],[53,0.01],[59,0.117],[60,0.037],[64,0.066],[65,0.025],[68,0.035],[69,0.009],[71,0.014],[72,0.009],[74,0.008]],[[40,0.16],[41,0.948],[42,0.201],[52,0.006],[53,0.09],[54,0.023],[60,0.137],[61,0.049],[65,0.063],[66,0.027],[69,0.015],[70,0.005],[72,0.011],[73,0.008],[75,0.007]],[[41,0.166],[42,0.953],[43,0.231],[54,0.05],[55,0.012],[61,0.086],[62,0.031],[66,0.02],[67,0.009],[70,0.01]],[[42,0.233],[43,0.95],[44,0.155],[45,0.007],[54,0.011],[55,0.122],[56,0.018],[62,0.05],[63,0.016],[67,0.02],[68,0.008],[71,0.006],[74,0.005]],[[43,0.225],[44,0.954],[45,0.142],[46,0.007],[55,0.014],[56,0.122],[57,0.02],[63,0.05],[64,0.016],[68,0.019],[69,0.008],[72,0.005],[75,0.005]],[[44,0.161],[45,0.951],[46,0.206],[47,0.005],[48,0.005],[49,0.005],[57,0.117],[58,0.026],[64,0.104],[65,0.041],[69,0.01],[70,0.005],[73,0.008]],[[45,0.11],[46,0.937],[47,0.244],[48,0.019],[49,0.016],[51,0.005],[52,0.008],[53,0.005],[55,0.005],[56,0.005],[57,0.007],[58,0.18],[59,0.057],[65,0.105],[66,0.044],[70,0.037],[71,0.022],[74,0.005]],[[46,0.113],[47,0.937],[48,0.241],[49,0.016],[50,0.015],[52,0.005],[53,0.007],[56,0.005],[58,0.006],[59,0.184],[60,0.058],[66,0.098],[67,0.042],[71,0.037],[72,0.022]],[[47,0.146],[48,0.956],[49,0.195],[60,0.155],[61,0.043],[67,0.022],[68,0.01]],[[48,0.103],[49,0.962],[50,0.211],[61,0.132],[62,0.04],[68,0.028],[69,0.014],[73,0.015],[74,0.009]],[[49,0.134],[50,0.813],[51,0.145],[52,0.009],[53,0.006],[54,0.005],[55,0.005],[56,0.006],[57,0.005],[58,0.005],[60,0.005],[61,0.005],[62,0.515],[63,0.138],[69,0.111],[70,0.053],[74,0.012],[75,0.008]],[[50,0.085],[51,0.924],[52,0.224],[53,0.007],[56,0.005],[57,0.005],[63,0.274],[64,0.1],[70,0.048],[71,0.026],[75,0.007]],[[51,0.079],[52,0.427],[53,0.102],[54,0.016],[55,0.014],[56,0.015],[57,0.015],[58,0.014],[59,0.008],[60,0.009],[61,0.008],[63,0.008],[64,0.828],[65,0.269],[66,0.007],[71,0.177],[72,0.098]],[[52,0.139],[53,0.975],[54,0.136],[55,0.007],[56,0.005],[57,0.005],[65,0.104],[66,0.028]],[[53,0.059],[54,0.946],[55,0.229],[56,0.011],[57,0.007],[58,0.006],[66,0.202],[67,0.08],[73,0.03],[74,0.019]],[[54,0.023],[55,0.963],[56,0.26],[57,0.01],[58,0.007],[60,0.005],[67,0.051],[68,0.021]],[[55,0.117],[56,0.977],[57,0.158],[58,0.011],[59,0.005],[60,0.005],[61,0.005],[68,0.078],[69,0.026],[75,0.015]],[[56,0.017],[57,0.955],[58,0.294],[59,0.006],[69,0.011],[70,0.005]],[[57,0.02],[58,0.95],[59,0.31],[70,0.022],[71,0.01]],[[58,0.025],[59,0.95],[60,0.303],[61,0.008],[63,0.006],[71,0.058],[72,0.028]],[[59,0.165],[60,0.922],[61,0.255],[62,0.034],[63,0.05],[64,0.026],[65,0.025],[66,0.021],[67,0.012],[68,0.014],[69,0.015],[70,0.014],[71,0.016],[72,0.21],[73,0.083]],[[60,0.142],[61,0.985],[62,0.09],[63,0.009],[73,0.029],[74,0.006]],[[61,0.027],[62,0.938],[63,0.344],[64,0.011],[65,0.007],[66,0.006],[74,0.032],[75,0.012]],[[62,0.012],[63,0.935],[64,0.354],[65,0.005],[75,0.022]],[[63,0.081],[64,0.967],[65,0.242],[66,0.019],[67,0.01],[68,0.009],[69,0.007],[70,0.007],[71,0.008],[72,0.007]],[[64,0.046],[65,0.906],[66,0.421],[67,0.014],[68,0.011],[69,0.008],[70,0.006],[71,0.008],[72,0.007]],[[65,0.041],[66,0.901],[67,0.432],[68,0.02],[69,0.01],[70,0.007],[71,0.01],[72,0.008],[73,0.005]],[[66,0.081],[67,0.895],[68,0.435],[69,0.039],[70,0.023],[71,0.029],[72,0.022],[73,0.014],[74,0.006]],[[67,0.038],[68,0.898],[69,0.437],[70,0.014],[71,0.016],[72,0.012],[73,0.007]],[[68,0.06],[69,0.861],[70,0.501],[71,0.054],[72,0.036],[73,0.023],[74,0.011],[75,0.009]],[[69,0.037],[70,0.884],[71,0.464],[72,0.035],[73,0.019],[74,0.009],[75,0.006]],[[70,0.049],[71,0.851],[72,0.521],[73,0.042],[74,0.016],[75,0.011]],[[71,0.078],[72,0.853],[73,0.515],[74,0.019],[75,0.01]],[[72,0.055],[73,0.851],[74,0.523],[75,0.014]],[[73,0.22],[74,0.839],[75,0.498]],[[74,0.138],[75,0.99]]],
+    dec:[0.93, 1.11, 0.83, 1.17, 0.82, 1.23, 1.32, 2.06, 1.18, 0.76, 0.82, 1.17, 2.0, 3.09, 1.34, 0.9, 1.11, 1.93, 1.6, 1.28, 1.51, 1.46, 1.12, 0.94, 1.46, 2.21, 2.66, 1.33, 1.39, 1.19, 1.1, 2.18, 2.68, 2.94, 3.07, 2.67, 2.13, 2.07, 2.48, 2.83, 3.66, 4.75, 4.21, 4.54, 4.9, 4.7, 5.47, 5.44, 5.66, 5.73, 5.4, 6.46, 4.79, 8.59, 8.47, 8.27, 4.47, 8.02, 9.82, 7.09, 1.49, 6.65, 3.48, 2.88, 2.89, 1.55, 4.78, 5.82, 5.76, 6.47, 7.62, 4.54, 4.66, 8.18, 6.39, 7.55],
+    gain:[0.82, 0.797, 0.789, 1.066, 1.005, 0.749, 0.864, 0.745, 0.738, 0.878, 0.896, 1.212, 0.818, 0.793, 0.862, 1.002, 1.125, 0.773, 0.727, 0.889, 1.275, 0.874, 0.945, 0.808, 0.837, 0.87, 0.973, 0.981, 0.998, 0.899, 0.868, 0.748, 1.467, 0.653, 1.495, 1.927, 0.862, 0.873, 1.305, 0.947, 0.794, 0.71, 0.726, 0.71, 0.73, 0.952, 1.692, 1.748, 0.817, 0.937, 1.891, 1.806, 2.612, 1.079, 1.377, 1.437, 1.647, 1.345, 1.275, 1.734, 8.248, 1.492, 1.595, 1.749, 4.568, 6.26, 4.409, 7.249, 6.249, 5.136, 5.327, 7.715, 8.671, 4.219, 13.044, 14.11]};
+  PIANO_M.tplE = [[[0,0.03],[1,0.041],[2,0.037],[3,0.051],[4,0.053],[5,0.04],[6,0.029],[7,0.027],[8,0.074],[9,0.149],[10,0.229],[11,0.291],[12,0.312],[13,0.286],[14,0.229],[15,0.13],[16,0.085],[17,0.089],[18,0.13],[19,0.145],[20,0.124],[21,0.084],[22,0.074],[23,0.105],[24,0.143],[25,0.129],[26,0.091],[27,0.116],[28,0.134],[29,0.069],[30,0.058],[31,0.104],[32,0.112],[33,0.301],[34,0.314],[35,0.09],[36,0.054],[37,0.056],[38,0.093],[39,0.098],[40,0.135],[41,0.067],[42,0.081],[43,0.173],[44,0.147],[45,0.102],[46,0.126],[47,0.105],[48,0.04],[49,0.01],[50,0.031],[51,0.032],[52,0.03],[53,0.041],[54,0.057],[55,0.062],[56,0.048],[57,0.036],[58,0.082],[59,0.052],[60,0.045],[61,0.017],[62,0.019],[63,0.056],[64,0.035],[65,0.015],[67,0.008],[68,0.021]],[[0,0.042],[1,0.057],[2,0.05],[3,0.067],[4,0.071],[5,0.061],[6,0.055],[7,0.038],[8,0.032],[9,0.094],[10,0.184],[11,0.274],[12,0.337],[13,0.348],[14,0.314],[15,0.19],[16,0.093],[17,0.046],[18,0.08],[19,0.134],[20,0.158],[21,0.133],[22,0.097],[23,0.11],[24,0.156],[25,0.153],[26,0.089],[27,0.041],[28,0.122],[29,0.172],[30,0.102],[31,0.161],[32,0.24],[33,0.109],[34,0.228],[35,0.272],[36,0.074],[37,0.041],[38,0.032],[39,0.028],[40,0.048],[41,0.062],[42,0.073],[43,0.077],[44,0.074],[45,0.093],[46,0.069],[47,0.033],[48,0.056],[49,0.017],[50,0.009],[51,0.011],[52,0.009],[53,0.025],[54,0.027],[55,0.022],[56,0.018],[57,0.025],[58,0.02],[59,0.011],[60,0.012]],[[1,0.068],[2,0.061],[3,0.084],[4,0.089],[5,0.077],[6,0.072],[7,0.058],[8,0.032],[9,0.034],[10,0.093],[11,0.171],[12,0.247],[13,0.298],[14,0.325],[15,0.248],[16,0.153],[17,0.058],[18,0.024],[19,0.049],[20,0.084],[21,0.092],[22,0.064],[23,0.055],[24,0.053],[25,0.036],[26,0.058],[27,0.044],[28,0.028],[29,0.101],[30,0.136],[31,0.086],[32,0.279],[33,0.535],[34,0.297],[35,0.055],[36,0.063],[37,0.024],[38,0.023],[39,0.018],[40,0.039],[41,0.038],[42,0.061],[43,0.076],[44,0.069],[45,0.062],[46,0.066],[47,0.08],[48,0.081],[49,0.017],[50,0.017],[51,0.019],[52,0.014],[53,0.014],[54,0.027],[55,0.019],[56,0.03],[57,0.045],[58,0.029],[59,0.007],[60,0.02],[61,0.009],[62,0.009],[65,0.008],[66,0.007]],[[2,0.076],[3,0.106],[4,0.115],[5,0.101],[6,0.095],[7,0.077],[8,0.047],[9,0.018],[10,0.036],[11,0.074],[12,0.122],[13,0.177],[14,0.244],[15,0.242],[16,0.21],[17,0.133],[18,0.05],[19,0.024],[20,0.035],[21,0.037],[22,0.041],[23,0.049],[24,0.047],[25,0.045],[26,0.106],[27,0.143],[28,0.094],[29,0.025],[30,0.03],[31,0.065],[32,0.06],[33,0.325],[34,0.586],[35,0.315],[36,0.13],[37,0.146],[38,0.038],[39,0.022],[40,0.028],[41,0.038],[42,0.069],[43,0.145],[44,0.049],[45,0.019],[46,0.048],[47,0.07],[48,0.04],[49,0.041],[50,0.023],[51,0.024],[52,0.007],[53,0.029],[54,0.02],[55,0.025],[56,0.05],[57,0.071],[58,0.055],[59,0.025],[60,0.014],[61,0.017],[62,0.02],[63,0.014],[65,0.011],[66,0.015]],[[3,0.16],[4,0.188],[5,0.174],[6,0.173],[7,0.154],[8,0.112],[9,0.057],[10,0.016],[11,0.036],[12,0.057],[13,0.107],[14,0.218],[15,0.29],[16,0.326],[17,0.274],[18,0.163],[19,0.062],[20,0.055],[21,0.059],[22,0.141],[23,0.214],[24,0.191],[25,0.083],[26,0.043],[27,0.161],[28,0.238],[29,0.145],[30,0.045],[31,0.159],[32,0.217],[33,0.08],[34,0.19],[35,0.283],[36,0.099],[37,0.095],[38,0.118],[39,0.035],[40,0.026],[41,0.024],[42,0.032],[43,0.044],[44,0.041],[45,0.036],[46,0.04],[47,0.07],[48,0.077],[49,0.016],[50,0.023],[51,0.045],[52,0.02],[53,0.008],[54,0.015],[55,0.015],[56,0.018],[57,0.049],[58,0.036],[59,0.012],[60,0.007],[62,0.007]],[[4,0.169],[5,0.164],[6,0.17],[7,0.162],[8,0.132],[9,0.085],[10,0.035],[11,0.021],[12,0.033],[13,0.022],[14,0.063],[15,0.141],[16,0.229],[17,0.267],[18,0.248],[19,0.157],[20,0.075],[21,0.041],[22,0.102],[23,0.229],[24,0.313],[25,0.233],[26,0.087],[27,0.047],[28,0.156],[29,0.234],[30,0.142],[31,0.041],[32,0.227],[33,0.364],[34,0.17],[35,0.116],[36,0.195],[37,0.099],[38,0.034],[39,0.033],[40,0.009],[41,0.012],[42,0.016],[43,0.029],[44,0.042],[45,0.072],[46,0.017],[47,0.015],[48,0.031],[49,0.048],[50,0.026],[51,0.039],[52,0.047],[53,0.029],[54,0.01],[56,0.007],[57,0.013],[58,0.021],[59,0.014],[60,0.015],[61,0.008],[63,0.008],[64,0.009],[65,0.008]],[[5,0.187],[6,0.203],[7,0.206],[8,0.184],[9,0.136],[10,0.076],[11,0.025],[12,0.036],[13,0.052],[14,0.042],[15,0.046],[16,0.15],[17,0.261],[18,0.348],[19,0.313],[20,0.214],[21,0.095],[22,0.03],[23,0.093],[24,0.235],[25,0.304],[26,0.217],[27,0.074],[28,0.026],[29,0.113],[30,0.172],[31,0.093],[32,0.04],[33,0.209],[34,0.29],[35,0.121],[36,0.074],[37,0.118],[38,0.049],[39,0.066],[40,0.077],[41,0.015],[42,0.01],[43,0.021],[44,0.035],[45,0.028],[46,0.056],[47,0.037],[48,0.038],[49,0.026],[50,0.028],[51,0.029],[52,0.033],[53,0.009],[54,0.007],[55,0.006],[56,0.006],[59,0.009],[60,0.009],[61,0.006]],[[6,0.206],[7,0.224],[8,0.22],[9,0.186],[10,0.128],[11,0.064],[12,0.02],[13,0.036],[14,0.052],[15,0.044],[16,0.08],[17,0.192],[18,0.357],[19,0.42],[20,0.366],[21,0.211],[22,0.074],[23,0.032],[24,0.069],[25,0.211],[26,0.289],[27,0.168],[28,0.039],[29,0.018],[30,0.091],[31,0.146],[32,0.077],[33,0.02],[34,0.061],[35,0.083],[36,0.032],[37,0.073],[38,0.14],[39,0.065],[40,0.08],[41,0.11],[42,0.022],[43,0.016],[44,0.022],[45,0.037],[46,0.017],[47,0.019],[48,0.017],[49,0.018],[50,0.023],[51,0.03],[52,0.027],[53,0.018],[54,0.011],[55,0.018],[56,0.008],[57,0.007],[58,0.006],[60,0.013],[61,0.012]],[[7,0.233],[8,0.253],[9,0.242],[10,0.197],[11,0.128],[12,0.061],[13,0.039],[14,0.05],[15,0.034],[16,0.028],[17,0.091],[18,0.241],[19,0.374],[20,0.417],[21,0.318],[22,0.146],[23,0.037],[24,0.025],[25,0.039],[26,0.129],[27,0.247],[28,0.191],[29,0.05],[30,0.02],[31,0.101],[32,0.189],[33,0.105],[34,0.024],[35,0.101],[36,0.157],[37,0.065],[38,0.026],[39,0.053],[40,0.04],[41,0.057],[42,0.083],[43,0.027],[44,0.03],[45,0.014],[46,0.043],[47,0.048],[48,0.09],[49,0.041],[50,0.034],[51,0.02],[52,0.019],[53,0.02],[54,0.039],[55,0.053],[56,0.019],[57,0.007],[58,0.01],[59,0.008],[60,0.011],[61,0.009],[62,0.011],[63,0.005]],[[8,0.218],[9,0.235],[10,0.22],[11,0.173],[12,0.111],[13,0.06],[14,0.058],[15,0.054],[16,0.038],[17,0.041],[18,0.103],[19,0.2],[20,0.289],[21,0.297],[22,0.194],[23,0.065],[24,0.029],[25,0.02],[26,0.093],[27,0.286],[28,0.418],[29,0.268],[30,0.057],[31,0.024],[32,0.146],[33,0.236],[34,0.11],[35,0.017],[36,0.086],[37,0.113],[38,0.027],[39,0.098],[40,0.203],[41,0.072],[42,0.056],[43,0.095],[44,0.031],[45,0.028],[46,0.01],[47,0.01],[48,0.016],[49,0.029],[50,0.022],[51,0.025],[52,0.011],[53,0.043],[54,0.025],[55,0.014],[56,0.046],[57,0.012],[58,0.005],[59,0.006],[60,0.012],[61,0.005],[62,0.009],[63,0.01],[65,0.011],[66,0.006]],[[9,0.226],[10,0.254],[11,0.248],[12,0.207],[13,0.143],[14,0.077],[15,0.03],[16,0.038],[17,0.051],[18,0.074],[19,0.078],[20,0.092],[21,0.182],[22,0.242],[23,0.189],[24,0.078],[25,0.025],[26,0.048],[27,0.079],[28,0.309],[29,0.489],[30,0.306],[31,0.054],[32,0.016],[33,0.052],[34,0.114],[35,0.063],[36,0.012],[37,0.089],[38,0.141],[39,0.049],[40,0.086],[41,0.227],[42,0.092],[43,0.084],[44,0.144],[45,0.032],[46,0.026],[47,0.014],[48,0.032],[49,0.018],[50,0.029],[51,0.009],[52,0.007],[53,0.033],[54,0.023],[55,0.029],[56,0.045],[57,0.02],[58,0.017],[59,0.007],[60,0.008],[61,0.008],[62,0.009],[63,0.009],[64,0.02],[65,0.018],[66,0.013]],[[10,0.229],[11,0.263],[12,0.265],[13,0.232],[14,0.176],[15,0.087],[16,0.039],[17,0.029],[18,0.024],[19,0.038],[20,0.057],[21,0.116],[22,0.273],[23,0.414],[24,0.387],[25,0.2],[26,0.067],[27,0.04],[28,0.023],[29,0.085],[30,0.212],[31,0.181],[32,0.067],[33,0.041],[34,0.066],[35,0.152],[36,0.099],[37,0.019],[38,0.021],[39,0.036],[40,0.021],[41,0.104],[42,0.226],[43,0.077],[44,0.106],[45,0.16],[46,0.025],[47,0.035],[48,0.018],[49,0.053],[50,0.028],[51,0.057],[52,0.027],[53,0.028],[55,0.019],[56,0.024],[57,0.032],[58,0.027],[59,0.029],[60,0.014],[61,0.011],[62,0.02],[63,0.017],[64,0.015],[65,0.02],[66,0.01]],[[11,0.193],[12,0.206],[13,0.194],[14,0.167],[15,0.104],[16,0.057],[17,0.027],[18,0.014],[19,0.02],[20,0.029],[21,0.054],[22,0.172],[23,0.364],[24,0.481],[25,0.353],[26,0.139],[27,0.037],[28,0.015],[29,0.048],[30,0.212],[31,0.362],[32,0.235],[33,0.044],[34,0.018],[35,0.064],[36,0.119],[37,0.058],[38,0.01],[39,0.02],[40,0.029],[41,0.021],[42,0.029],[43,0.043],[44,0.027],[45,0.082],[46,0.115],[47,0.015],[48,0.015],[49,0.014],[50,0.032],[51,0.021],[52,0.047],[53,0.036],[54,0.038],[55,0.016],[56,0.023],[57,0.035],[58,0.054],[59,0.028],[60,0.018],[62,0.017],[63,0.019],[64,0.009],[65,0.015],[66,0.014],[67,0.01],[69,0.005],[70,0.006],[71,0.007]],[[12,0.288],[13,0.272],[14,0.231],[15,0.144],[16,0.08],[17,0.028],[18,0.021],[19,0.032],[20,0.057],[21,0.071],[22,0.089],[23,0.204],[24,0.348],[25,0.315],[26,0.138],[27,0.073],[28,0.038],[29,0.027],[30,0.074],[31,0.232],[32,0.346],[33,0.173],[34,0.024],[35,0.017],[36,0.164],[37,0.282],[38,0.098],[39,0.017],[40,0.148],[41,0.252],[42,0.065],[43,0.029],[44,0.084],[45,0.037],[46,0.023],[47,0.025],[48,0.017],[49,0.041],[50,0.023],[51,0.074],[52,0.038],[53,0.049],[54,0.034],[55,0.038],[56,0.032],[57,0.022],[58,0.044],[59,0.08],[60,0.055],[61,0.03],[62,0.008],[63,0.009],[64,0.022],[65,0.016],[66,0.016],[67,0.017],[68,0.005]],[[13,0.089],[14,0.073],[15,0.048],[16,0.041],[17,0.033],[18,0.023],[19,0.015],[20,0.029],[21,0.051],[22,0.062],[23,0.082],[24,0.116],[25,0.298],[26,0.509],[27,0.397],[28,0.128],[29,0.014],[30,0.021],[31,0.017],[32,0.089],[33,0.17],[34,0.1],[35,0.019],[36,0.031],[37,0.185],[38,0.407],[39,0.18],[40,0.011],[41,0.098],[42,0.175],[43,0.042],[44,0.018],[45,0.051],[46,0.025],[47,0.075],[48,0.105],[49,0.022],[50,0.059],[51,0.03],[52,0.132],[53,0.076],[54,0.17],[55,0.043],[56,0.039],[57,0.085],[58,0.041],[59,0.023],[60,0.021],[61,0.1],[62,0.07],[63,0.032],[64,0.018],[65,0.014],[66,0.016],[67,0.011],[68,0.022],[69,0.021],[70,0.006],[71,0.008],[73,0.014],[74,0.005]],[[14,0.065],[15,0.056],[16,0.033],[17,0.034],[18,0.048],[19,0.03],[20,0.02],[21,0.037],[22,0.04],[23,0.039],[24,0.061],[25,0.188],[26,0.451],[27,0.561],[28,0.345],[29,0.074],[30,0.014],[31,0.012],[32,0.023],[33,0.147],[34,0.253],[35,0.117],[36,0.026],[37,0.02],[38,0.132],[39,0.296],[40,0.119],[41,0.009],[42,0.05],[43,0.097],[44,0.026],[45,0.023],[46,0.076],[47,0.03],[48,0.076],[49,0.129],[50,0.016],[51,0.015],[52,0.021],[53,0.118],[54,0.05],[55,0.073],[56,0.038],[57,0.044],[58,0.054],[59,0.03],[60,0.023],[61,0.021],[62,0.058],[63,0.043],[64,0.022],[65,0.008],[66,0.014],[67,0.015],[68,0.009],[69,0.016],[70,0.007]],[[15,0.114],[16,0.161],[17,0.164],[18,0.126],[19,0.058],[20,0.023],[21,0.043],[22,0.049],[23,0.038],[24,0.041],[25,0.079],[26,0.112],[27,0.335],[28,0.541],[29,0.378],[30,0.099],[31,0.033],[32,0.032],[33,0.031],[34,0.141],[35,0.289],[36,0.136],[37,0.019],[38,0.013],[39,0.074],[40,0.179],[41,0.076],[42,0.021],[43,0.096],[44,0.173],[45,0.04],[46,0.052],[47,0.171],[48,0.058],[49,0.122],[50,0.189],[51,0.018],[52,0.018],[53,0.012],[54,0.076],[55,0.034],[56,0.05],[57,0.046],[58,0.055],[59,0.02],[60,0.01],[61,0.013],[62,0.031],[63,0.119],[64,0.054],[65,0.02],[66,0.007],[67,0.005],[68,0.008],[69,0.008],[70,0.018],[71,0.006]],[[16,0.253],[17,0.332],[18,0.333],[19,0.208],[20,0.08],[21,0.054],[22,0.064],[23,0.047],[24,0.04],[25,0.051],[26,0.069],[27,0.086],[28,0.297],[29,0.387],[30,0.191],[31,0.078],[32,0.045],[33,0.035],[34,0.033],[35,0.19],[36,0.41],[37,0.198],[38,0.018],[39,0.014],[40,0.035],[41,0.128],[42,0.084],[43,0.016],[44,0.033],[45,0.052],[46,0.014],[47,0.025],[48,0.092],[49,0.035],[50,0.052],[51,0.085],[52,0.017],[53,0.013],[54,0.008],[55,0.031],[56,0.021],[57,0.038],[58,0.042],[59,0.054],[60,0.018],[61,0.009],[62,0.012],[63,0.038],[64,0.215],[65,0.07],[66,0.008],[68,0.007],[69,0.006]],[[17,0.311],[18,0.389],[19,0.316],[20,0.176],[21,0.048],[22,0.043],[23,0.031],[24,0.022],[25,0.027],[26,0.033],[27,0.041],[28,0.089],[29,0.181],[30,0.312],[31,0.253],[32,0.081],[33,0.04],[34,0.026],[35,0.041],[36,0.182],[37,0.426],[38,0.205],[39,0.023],[40,0.013],[41,0.141],[42,0.298],[43,0.093],[44,0.014],[45,0.019],[46,0.041],[47,0.014],[48,0.021],[49,0.103],[50,0.043],[51,0.029],[52,0.055],[53,0.013],[54,0.033],[55,0.011],[56,0.017],[57,0.013],[58,0.033],[59,0.008],[60,0.006],[61,0.007],[62,0.022],[63,0.027],[64,0.019],[65,0.019],[66,0.012],[67,0.007],[69,0.007],[70,0.006]],[[18,0.251],[19,0.292],[20,0.241],[21,0.125],[22,0.04],[23,0.022],[24,0.016],[25,0.023],[26,0.031],[27,0.029],[28,0.038],[29,0.129],[30,0.342],[31,0.425],[32,0.214],[33,0.066],[34,0.046],[35,0.044],[36,0.036],[37,0.207],[38,0.448],[39,0.2],[40,0.011],[41,0.015],[42,0.078],[43,0.213],[44,0.089],[45,0.01],[46,0.036],[47,0.087],[48,0.02],[49,0.023],[50,0.098],[51,0.037],[52,0.028],[53,0.05],[54,0.009],[55,0.015],[56,0.014],[57,0.063],[58,0.044],[59,0.123],[60,0.025],[61,0.015],[62,0.037],[63,0.023],[64,0.019],[65,0.009],[66,0.087],[67,0.038],[70,0.005],[71,0.011],[72,0.008]],[[19,0.277],[20,0.342],[21,0.293],[22,0.16],[23,0.057],[24,0.035],[25,0.038],[26,0.038],[27,0.048],[28,0.063],[29,0.116],[30,0.156],[31,0.247],[32,0.395],[33,0.244],[34,0.127],[35,0.083],[36,0.056],[37,0.035],[38,0.117],[39,0.253],[40,0.127],[41,0.012],[42,0.013],[43,0.078],[44,0.274],[45,0.118],[46,0.013],[47,0.045],[48,0.104],[49,0.024],[50,0.029],[51,0.087],[52,0.032],[53,0.078],[54,0.131],[55,0.018],[56,0.05],[57,0.027],[58,0.23],[59,0.105],[60,0.153],[61,0.029],[62,0.013],[63,0.072],[64,0.04],[65,0.027],[66,0.06],[67,0.023],[68,0.015],[69,0.01],[70,0.005],[72,0.009],[73,0.007],[75,0.008]],[[20,0.125],[21,0.162],[22,0.124],[23,0.051],[24,0.025],[25,0.023],[26,0.017],[27,0.013],[28,0.024],[29,0.041],[30,0.05],[31,0.039],[32,0.343],[33,0.71],[34,0.43],[35,0.063],[36,0.027],[37,0.011],[38,0.019],[39,0.1],[40,0.264],[41,0.112],[42,0.011],[43,0.007],[44,0.029],[45,0.076],[46,0.027],[47,0.008],[48,0.04],[49,0.088],[50,0.017],[51,0.011],[52,0.063],[53,0.024],[54,0.027],[55,0.043],[56,0.009],[57,0.037],[58,0.014],[59,0.018],[60,0.009],[61,0.009],[62,0.006],[63,0.008],[64,0.02],[65,0.012],[66,0.007],[67,0.005],[68,0.022],[69,0.013]],[[21,0.119],[22,0.145],[23,0.108],[24,0.049],[25,0.029],[26,0.02],[27,0.027],[28,0.029],[29,0.038],[30,0.04],[31,0.017],[32,0.066],[33,0.435],[34,0.721],[35,0.354],[36,0.035],[37,0.009],[38,0.01],[39,0.013],[40,0.069],[41,0.178],[42,0.068],[43,0.006],[45,0.056],[46,0.168],[47,0.058],[48,0.005],[49,0.043],[50,0.094],[51,0.016],[52,0.012],[53,0.055],[54,0.018],[55,0.055],[56,0.093],[57,0.007],[58,0.029],[59,0.011],[60,0.017],[61,0.008],[62,0.023],[63,0.006],[66,0.005],[67,0.008]],[[22,0.212],[23,0.315],[24,0.288],[25,0.141],[26,0.038],[27,0.017],[28,0.031],[29,0.037],[30,0.039],[31,0.016],[32,0.025],[33,0.077],[34,0.326],[35,0.632],[36,0.287],[37,0.019],[38,0.012],[39,0.011],[40,0.005],[41,0.116],[42,0.296],[43,0.115],[44,0.007],[45,0.005],[46,0.025],[47,0.084],[48,0.035],[49,0.008],[50,0.025],[51,0.058],[52,0.014],[53,0.018],[54,0.103],[55,0.035],[56,0.031],[57,0.051],[58,0.01],[59,0.073],[60,0.029],[61,0.018],[62,0.01],[63,0.029],[64,0.012],[65,0.015],[66,0.016],[67,0.012],[68,0.011],[69,0.008],[70,0.006]],[[23,0.388],[24,0.545],[25,0.425],[26,0.166],[27,0.048],[28,0.023],[29,0.026],[30,0.037],[31,0.019],[32,0.015],[33,0.038],[34,0.038],[35,0.21],[36,0.414],[37,0.185],[38,0.023],[39,0.008],[40,0.005],[41,0.019],[42,0.061],[43,0.183],[44,0.081],[45,0.009],[46,0.008],[47,0.026],[48,0.085],[49,0.034],[50,0.008],[51,0.034],[52,0.078],[53,0.014],[54,0.011],[55,0.071],[56,0.027],[57,0.05],[58,0.093],[59,0.013],[60,0.052],[61,0.02],[62,0.047],[63,0.023],[64,0.024],[65,0.015],[66,0.023],[69,0.006],[70,0.012],[71,0.011],[72,0.009],[73,0.007]],[[24,0.479],[25,0.583],[26,0.415],[27,0.132],[28,0.04],[29,0.036],[30,0.034],[31,0.018],[32,0.018],[33,0.044],[34,0.043],[35,0.031],[36,0.192],[37,0.337],[38,0.119],[39,0.009],[40,0.008],[41,0.014],[42,0.015],[43,0.062],[44,0.18],[45,0.075],[46,0.006],[47,0.009],[48,0.026],[49,0.074],[50,0.023],[51,0.007],[52,0.033],[53,0.083],[54,0.015],[55,0.015],[56,0.069],[57,0.02],[58,0.023],[59,0.041],[60,0.007],[61,0.011],[63,0.025],[64,0.012],[65,0.025],[66,0.007],[68,0.006],[69,0.013],[70,0.02],[71,0.007]],[[25,0.433],[26,0.585],[27,0.405],[28,0.125],[29,0.035],[30,0.04],[31,0.03],[32,0.025],[33,0.042],[34,0.055],[35,0.036],[36,0.038],[37,0.156],[38,0.327],[39,0.141],[40,0.017],[41,0.017],[42,0.011],[43,0.014],[44,0.035],[45,0.047],[46,0.021],[47,0.009],[48,0.01],[49,0.018],[50,0.051],[51,0.021],[52,0.011],[53,0.073],[54,0.192],[55,0.029],[56,0.012],[57,0.071],[58,0.024],[59,0.11],[60,0.221],[61,0.012],[62,0.076],[63,0.029],[64,0.022],[65,0.013],[66,0.04],[67,0.014],[68,0.007],[69,0.016],[70,0.013],[71,0.01],[72,0.013],[73,0.007],[74,0.007],[75,0.009]],[[26,0.401],[27,0.52],[28,0.335],[29,0.089],[30,0.033],[31,0.026],[32,0.026],[33,0.033],[34,0.053],[35,0.044],[36,0.036],[37,0.034],[38,0.223],[39,0.508],[40,0.21],[41,0.03],[42,0.012],[43,0.01],[44,0.02],[45,0.043],[46,0.129],[47,0.047],[48,0.013],[49,0.007],[50,0.026],[51,0.114],[52,0.049],[53,0.007],[54,0.028],[55,0.08],[56,0.016],[57,0.012],[58,0.055],[59,0.018],[60,0.033],[61,0.069],[62,0.012],[63,0.138],[64,0.058],[65,0.064],[66,0.037],[67,0.023],[68,0.013],[69,0.021],[70,0.006],[71,0.009],[72,0.017],[73,0.017],[74,0.01],[75,0.005]],[[27,0.392],[28,0.534],[29,0.333],[30,0.081],[31,0.035],[32,0.028],[33,0.024],[34,0.029],[35,0.048],[36,0.04],[37,0.036],[38,0.034],[39,0.214],[40,0.512],[41,0.198],[42,0.027],[43,0.011],[44,0.009],[45,0.018],[46,0.042],[47,0.132],[48,0.046],[49,0.011],[50,0.006],[51,0.026],[52,0.117],[53,0.046],[54,0.007],[55,0.027],[56,0.081],[57,0.015],[58,0.01],[59,0.053],[60,0.018],[61,0.031],[62,0.068],[63,0.011],[64,0.141],[65,0.059],[66,0.064],[67,0.037],[68,0.024],[69,0.013],[70,0.021],[71,0.006],[72,0.009],[73,0.018],[74,0.017],[75,0.01]],[[28,0.359],[29,0.546],[30,0.332],[31,0.08],[32,0.059],[33,0.049],[34,0.055],[35,0.045],[36,0.033],[37,0.019],[38,0.022],[39,0.015],[40,0.232],[41,0.489],[42,0.185],[43,0.012],[44,0.01],[45,0.008],[46,0.005],[47,0.047],[48,0.156],[49,0.053],[50,0.008],[51,0.011],[52,0.014],[53,0.02],[54,0.008],[56,0.036],[57,0.122],[58,0.024],[59,0.014],[60,0.173],[61,0.065],[62,0.055],[63,0.117],[64,0.008],[65,0.111],[66,0.052],[67,0.005],[69,0.029],[70,0.016],[71,0.028],[72,0.019],[73,0.018],[74,0.011],[75,0.007]],[[29,0.405],[30,0.676],[31,0.444],[32,0.113],[33,0.061],[34,0.043],[35,0.057],[36,0.033],[37,0.011],[38,0.019],[39,0.01],[40,0.044],[41,0.111],[42,0.291],[43,0.124],[44,0.012],[45,0.008],[48,0.02],[49,0.067],[50,0.023],[51,0.011],[52,0.008],[53,0.026],[54,0.122],[55,0.038],[57,0.025],[58,0.072],[59,0.012],[60,0.01],[61,0.052],[62,0.023],[63,0.034],[64,0.083],[65,0.005],[66,0.04],[67,0.02],[68,0.023],[69,0.015],[70,0.038],[71,0.018],[72,0.006],[73,0.01],[74,0.01],[75,0.01]],[[30,0.427],[31,0.674],[32,0.374],[33,0.09],[34,0.041],[35,0.039],[36,0.022],[37,0.009],[38,0.015],[39,0.01],[40,0.022],[41,0.031],[42,0.115],[43,0.316],[44,0.119],[45,0.009],[48,0.005],[49,0.029],[50,0.11],[51,0.034],[54,0.043],[55,0.226],[56,0.067],[58,0.015],[59,0.052],[60,0.01],[61,0.006],[62,0.079],[63,0.032],[67,0.024],[68,0.013],[71,0.016],[72,0.009]],[[31,0.291],[32,0.609],[33,0.425],[34,0.135],[35,0.073],[36,0.036],[37,0.019],[38,0.023],[39,0.017],[40,0.031],[41,0.04],[42,0.023],[43,0.229],[44,0.481],[45,0.131],[46,0.008],[47,0.007],[48,0.006],[49,0.01],[50,0.025],[51,0.078],[52,0.028],[53,0.01],[54,0.008],[55,0.01],[56,0.032],[57,0.017],[58,0.005],[59,0.015],[60,0.044],[61,0.015],[62,0.007],[63,0.097],[64,0.039],[65,0.018],[66,0.046],[68,0.081],[69,0.046]],[[32,0.422],[33,0.779],[34,0.442],[35,0.055],[36,0.017],[37,0.007],[38,0.007],[40,0.011],[41,0.014],[42,0.006],[43,0.016],[44,0.032],[45,0.068],[46,0.026],[47,0.006],[48,0.007],[49,0.005],[51,0.02],[52,0.077],[53,0.025],[57,0.022],[58,0.007],[60,0.009],[61,0.022],[64,0.03],[65,0.014],[67,0.014]],[[33,0.469],[34,0.756],[35,0.392],[36,0.048],[37,0.011],[38,0.017],[39,0.011],[40,0.02],[41,0.022],[42,0.009],[43,0.021],[44,0.03],[45,0.024],[46,0.046],[47,0.018],[48,0.007],[49,0.009],[50,0.013],[51,0.006],[52,0.037],[53,0.184],[54,0.062],[55,0.005],[57,0.007],[58,0.044],[59,0.015],[61,0.009],[62,0.043],[63,0.01],[65,0.017],[66,0.009],[67,0.008],[68,0.027],[70,0.034],[71,0.023]],[[34,0.462],[35,0.679],[36,0.261],[37,0.034],[38,0.037],[39,0.026],[40,0.055],[41,0.058],[42,0.023],[43,0.047],[44,0.059],[45,0.024],[46,0.12],[47,0.339],[48,0.109],[49,0.035],[50,0.048],[51,0.017],[52,0.011],[53,0.046],[54,0.247],[55,0.088],[56,0.009],[57,0.008],[58,0.015],[59,0.095],[60,0.035],[61,0.005],[62,0.012],[63,0.052],[64,0.013],[66,0.088],[67,0.046],[68,0.006],[69,0.025],[71,0.028],[72,0.02]],[[35,0.38],[36,0.757],[37,0.354],[38,0.036],[39,0.029],[40,0.045],[41,0.038],[42,0.022],[43,0.029],[44,0.031],[45,0.016],[46,0.019],[47,0.076],[48,0.272],[49,0.094],[50,0.013],[51,0.008],[52,0.006],[53,0.007],[54,0.014],[55,0.099],[56,0.045],[57,0.006],[58,0.007],[59,0.017],[60,0.165],[61,0.055],[62,0.006],[63,0.016],[64,0.077],[65,0.015],[67,0.05],[68,0.026],[69,0.007],[70,0.036],[72,0.057],[73,0.043],[74,0.022],[75,0.022]],[[36,0.334],[37,0.73],[38,0.343],[39,0.033],[40,0.053],[41,0.033],[42,0.019],[43,0.024],[44,0.022],[45,0.013],[46,0.014],[47,0.008],[48,0.106],[49,0.388],[50,0.13],[51,0.006],[53,0.006],[55,0.028],[56,0.164],[57,0.056],[60,0.01],[61,0.081],[62,0.028],[64,0.01],[65,0.04],[66,0.008],[68,0.091],[69,0.054],[71,0.015],[73,0.016],[74,0.014]],[[37,0.357],[38,0.767],[39,0.313],[40,0.108],[41,0.053],[42,0.036],[43,0.034],[44,0.028],[45,0.019],[46,0.01],[47,0.016],[48,0.02],[49,0.085],[50,0.201],[51,0.051],[52,0.009],[53,0.007],[55,0.007],[56,0.038],[57,0.238],[58,0.075],[61,0.013],[62,0.166],[63,0.062],[65,0.015],[66,0.113],[67,0.027],[69,0.047],[70,0.029],[71,0.005],[72,0.045],[73,0.009],[74,0.039],[75,0.034]],[[38,0.311],[39,0.796],[40,0.414],[41,0.061],[42,0.043],[43,0.032],[44,0.023],[45,0.017],[46,0.007],[47,0.014],[48,0.014],[49,0.025],[50,0.036],[51,0.111],[52,0.04],[56,0.006],[57,0.017],[58,0.115],[59,0.039],[60,0.005],[61,0.007],[62,0.012],[63,0.205],[64,0.08],[65,0.006],[66,0.01],[67,0.083],[68,0.023],[70,0.039],[71,0.025],[73,0.037],[74,0.01],[75,0.015]],[[39,0.387],[40,0.845],[41,0.316],[42,0.056],[43,0.035],[44,0.024],[45,0.015],[46,0.006],[47,0.014],[48,0.012],[49,0.021],[50,0.019],[51,0.014],[52,0.049],[53,0.016],[58,0.017],[59,0.107],[60,0.031],[63,0.008],[64,0.1],[65,0.037],[68,0.046],[69,0.013],[71,0.03],[72,0.02],[74,0.016]],[[40,0.291],[41,0.829],[42,0.359],[43,0.063],[44,0.027],[45,0.017],[46,0.008],[47,0.017],[48,0.015],[49,0.024],[50,0.02],[51,0.009],[52,0.031],[53,0.142],[54,0.049],[55,0.005],[56,0.006],[58,0.006],[59,0.024],[60,0.22],[61,0.077],[64,0.006],[65,0.097],[66,0.041],[69,0.011],[70,0.005],[72,0.029],[73,0.021],[75,0.031]],[[41,0.292],[42,0.861],[43,0.385],[44,0.028],[45,0.018],[46,0.011],[47,0.015],[48,0.011],[49,0.02],[50,0.018],[51,0.013],[52,0.009],[53,0.015],[54,0.069],[55,0.023],[56,0.006],[60,0.009],[61,0.112],[62,0.042],[66,0.04],[67,0.017],[70,0.018],[71,0.006]],[[42,0.309],[43,0.873],[44,0.338],[45,0.029],[46,0.027],[47,0.016],[48,0.025],[49,0.02],[50,0.013],[51,0.013],[52,0.012],[53,0.007],[54,0.023],[55,0.116],[56,0.036],[59,0.007],[60,0.008],[61,0.012],[62,0.092],[63,0.03],[67,0.018],[68,0.008],[71,0.015],[72,0.006],[74,0.012],[75,0.01]],[[43,0.301],[44,0.881],[45,0.324],[46,0.027],[47,0.023],[48,0.014],[49,0.022],[50,0.018],[51,0.011],[52,0.012],[53,0.011],[54,0.007],[55,0.023],[56,0.118],[57,0.036],[60,0.007],[61,0.007],[62,0.011],[63,0.09],[64,0.029],[68,0.019],[69,0.008],[72,0.014],[73,0.006],[75,0.012]],[[44,0.275],[45,0.865],[46,0.34],[47,0.043],[48,0.02],[49,0.028],[50,0.018],[51,0.014],[52,0.014],[53,0.013],[54,0.009],[55,0.007],[56,0.035],[57,0.151],[58,0.04],[59,0.006],[60,0.006],[61,0.006],[62,0.006],[63,0.01],[64,0.16],[65,0.066],[69,0.017],[70,0.008],[73,0.02],[74,0.009]],[[45,0.204],[46,0.847],[47,0.413],[48,0.058],[49,0.058],[50,0.037],[51,0.023],[52,0.031],[53,0.02],[54,0.016],[55,0.016],[56,0.026],[57,0.026],[58,0.062],[59,0.036],[60,0.013],[61,0.011],[62,0.009],[63,0.009],[64,0.013],[65,0.205],[66,0.091],[68,0.005],[70,0.043],[71,0.024],[74,0.013],[75,0.007]],[[46,0.207],[47,0.855],[48,0.395],[49,0.057],[50,0.056],[51,0.034],[52,0.023],[53,0.03],[54,0.02],[55,0.016],[56,0.016],[57,0.026],[58,0.026],[59,0.067],[60,0.036],[61,0.013],[62,0.011],[63,0.01],[64,0.009],[65,0.013],[66,0.205],[67,0.091],[71,0.044],[72,0.025],[75,0.014]],[[47,0.286],[48,0.9],[49,0.259],[50,0.03],[51,0.023],[52,0.016],[53,0.015],[54,0.012],[55,0.009],[56,0.014],[57,0.01],[58,0.01],[59,0.022],[60,0.181],[61,0.058],[67,0.024],[68,0.011],[72,0.009],[73,0.006]],[[48,0.262],[49,0.905],[50,0.281],[51,0.026],[52,0.014],[53,0.013],[54,0.008],[55,0.008],[56,0.009],[57,0.008],[58,0.006],[59,0.005],[60,0.018],[61,0.161],[62,0.054],[68,0.03],[69,0.015],[73,0.032],[74,0.021]],[[49,0.2],[50,0.848],[51,0.373],[52,0.044],[53,0.032],[54,0.02],[55,0.023],[56,0.023],[57,0.023],[58,0.018],[59,0.017],[60,0.021],[61,0.026],[62,0.286],[63,0.095],[64,0.008],[65,0.007],[66,0.006],[67,0.005],[68,0.007],[69,0.052],[70,0.023],[74,0.027],[75,0.018]],[[50,0.255],[51,0.9],[52,0.305],[53,0.021],[54,0.014],[55,0.014],[56,0.013],[57,0.016],[58,0.014],[59,0.012],[60,0.016],[61,0.009],[62,0.013],[63,0.162],[64,0.058],[70,0.028],[71,0.015],[75,0.008]],[[51,0.371],[52,0.764],[53,0.212],[54,0.036],[55,0.05],[56,0.038],[57,0.038],[58,0.031],[59,0.034],[60,0.041],[61,0.015],[62,0.012],[63,0.033],[64,0.416],[65,0.146],[66,0.017],[67,0.011],[68,0.01],[69,0.011],[70,0.01],[71,0.143],[72,0.079]],[[52,0.267],[53,0.929],[54,0.235],[55,0.032],[56,0.018],[57,0.018],[58,0.017],[59,0.017],[60,0.017],[61,0.008],[62,0.007],[63,0.006],[64,0.013],[65,0.078],[66,0.021],[67,0.006],[69,0.006],[70,0.006],[72,0.018],[73,0.01]],[[53,0.185],[54,0.918],[55,0.298],[56,0.033],[57,0.021],[58,0.018],[59,0.017],[60,0.021],[61,0.011],[62,0.009],[63,0.009],[64,0.006],[65,0.01],[66,0.164],[67,0.063],[68,0.005],[70,0.007],[71,0.005],[73,0.011],[74,0.007]],[[54,0.22],[55,0.943],[56,0.241],[57,0.027],[58,0.014],[59,0.019],[60,0.021],[61,0.016],[62,0.009],[63,0.009],[64,0.007],[65,0.006],[66,0.007],[67,0.042],[68,0.018],[70,0.007],[71,0.005],[74,0.008],[75,0.005]],[[55,0.203],[56,0.939],[57,0.256],[58,0.019],[59,0.016],[60,0.018],[61,0.016],[62,0.008],[63,0.007],[64,0.006],[65,0.006],[67,0.009],[68,0.096],[69,0.029],[70,0.006],[75,0.018]],[[56,0.139],[57,0.939],[58,0.31],[59,0.025],[60,0.022],[61,0.021],[62,0.01],[63,0.008],[64,0.006],[65,0.007],[66,0.006],[69,0.014],[70,0.007]],[[57,0.119],[58,0.933],[59,0.336],[60,0.021],[61,0.021],[62,0.01],[63,0.009],[64,0.007],[65,0.006],[66,0.007],[67,0.007],[70,0.024],[71,0.013]],[[58,0.121],[59,0.937],[60,0.318],[61,0.04],[62,0.02],[63,0.015],[64,0.012],[65,0.014],[66,0.014],[67,0.011],[68,0.007],[69,0.008],[70,0.01],[71,0.055],[72,0.025]],[[59,0.305],[60,0.862],[61,0.289],[62,0.058],[63,0.047],[64,0.036],[65,0.054],[66,0.043],[67,0.026],[68,0.024],[69,0.029],[70,0.028],[71,0.032],[72,0.238],[73,0.092],[74,0.009],[75,0.007]],[[60,0.235],[61,0.955],[62,0.167],[63,0.014],[64,0.008],[65,0.017],[66,0.014],[67,0.006],[68,0.007],[69,0.009],[70,0.008],[71,0.009],[72,0.012],[73,0.063],[74,0.017]],[[61,0.103],[62,0.935],[63,0.333],[64,0.024],[65,0.034],[66,0.027],[67,0.009],[68,0.011],[69,0.015],[70,0.018],[71,0.017],[72,0.013],[73,0.01],[74,0.033],[75,0.014]],[[62,0.054],[63,0.929],[64,0.363],[65,0.021],[66,0.013],[67,0.006],[68,0.005],[69,0.005],[70,0.009],[71,0.007],[72,0.006],[75,0.034]],[[63,0.155],[64,0.954],[65,0.253],[66,0.02],[67,0.013],[68,0.009],[69,0.009],[70,0.017],[71,0.014],[72,0.013],[73,0.008]],[[64,0.056],[65,0.903],[66,0.425],[67,0.017],[68,0.008],[69,0.007],[70,0.011],[71,0.012],[72,0.011],[73,0.007]],[[65,0.053],[66,0.892],[67,0.449],[68,0.017],[69,0.012],[70,0.012],[71,0.015],[72,0.015],[73,0.011]],[[66,0.062],[67,0.903],[68,0.423],[69,0.029],[70,0.014],[71,0.016],[72,0.019],[73,0.017],[74,0.006]],[[67,0.031],[68,0.898],[69,0.439],[70,0.012],[71,0.009],[72,0.013],[73,0.011]],[[68,0.235],[69,0.849],[70,0.422],[71,0.089],[72,0.142],[73,0.122],[74,0.046],[75,0.031]],[[69,0.06],[70,0.889],[71,0.451],[72,0.033],[73,0.028],[74,0.011],[75,0.008]],[[70,0.05],[71,0.843],[72,0.535],[73,0.028],[74,0.011],[75,0.007]],[[71,0.053],[72,0.857],[73,0.512],[74,0.012],[75,0.008]],[[72,0.376],[73,0.796],[74,0.47],[75,0.06]],[[73,0.175],[74,0.819],[75,0.546]],[[74,0.101],[75,0.995]]];   // 타건 직후 60ms 배음 분포
+  PIANO_M.gainP = [1.0, 0.997, 0.998, 1.002, 0.996, 1.002, 1.0, 0.996, 1.001, 1.001, 0.999, 1.002, 1.0, 1.001, 1.001, 1.004, 1.0, 0.998, 1.003, 0.999, 1.005, 1.001, 1.002, 1.002, 1.0, 0.998, 0.996, 1.003, 1.0, 1.0, 1.002, 1.0, 0.999, 1.002, 0.998, 0.999, 1.0, 0.999, 1.001, 0.997, 0.999, 0.994, 0.996, 1.001, 1.001, 1.001, 1.001, 1.0, 0.998, 0.997, 1.002, 1.001, 1.005, 0.996, 1.002, 0.998, 1.0, 1.001, 0.998, 0.998, 0.998, 1.007, 1.008, 0.997, 1.001, 0.999, 0.991, 0.999, 0.999, 1.0, 0.998, 1.003, 1.015, 1.005, 1.008, 0.992]; // 첫 0.1초 최댓값 기준 음량 맞춤
+  PIANO_M.decE = [1.74, 0.3, 0.65, 1.47, 1.46, 0.77, 1.34, 2.03, 1.36, 0.31, 0.64, 3.22, 2.75, 2.29, 2.28, 1.65, 1.39, 2.15, 1.96, 1.31, 3.92, 2.75, 2.25, 1.12, 1.9, 3.44, 3.11, 2.77, 2.82, 1.59, 0.95, 2.43, 4.05, 3.28, 6.35, 6.33, 1.87, 2.04, 4.51, 2.13, 3.45, 4.27, 4.36, 4.36, 4.61, 3.82, 7.58, 7.79, 6.51, 6.21, 9.54, 10.08, 10.12, 7.88, 8.69, 9.79, 11.32, 9.11, 7.29, 6.54, 18.36, 9.05, 9.8, 11.37, 21.74, 29.44, 23.44, 24.68, 25.07, 10.07, 20.43, 20.65, 22.56, 15.46, 22.06, 19.8]; // 타건 직후 0.15초 감쇠율(1/s)
+  const TPLRE = PIANO_M.tplE.map(row => { const d = new Float64Array(NK); for (const [k, v] of row) d[k] = v; return d; });
+  const TPLR = PIANO_M.tpl.map(row => { const d = new Float64Array(NK); for (const [k, v] of row) d[k] = v; return d; });
+  let SAMPLES = null;                                   // 실제 피아노 음원: MIDI 번호 → Float32Array(44.1kHz)
+  const useReal = () => !!(OPT.realPiano && SAMPLES);
+  const tplOf = () => useReal() && OPT.realTpl ? (OPT.tplWin === 'early' ? TPLRE : TPLR) : TPL;
+  function nnls(e, init, iters = 60) {
+    const D = tplOf();
+    const x = init ? Float64Array.from(init) : new Float64Array(NK), r = Float64Array.from(e);
+    if (init) for (let j = 0; j < NK; j++) if (x[j]) for (let i = Math.max(0, j - 1); i < NK; i++) r[i] -= x[j] * D[j][i];
+    for (let it = 0; it < iters; it++) {
+      for (let j = 0; j < NK; j++) {
+        const d = D[j], i0 = Math.max(0, j - 1); let g = 0;
+        for (let i = i0; i < NK; i++) g += d[i] * r[i];   // 템플릿은 자기 음 반음 아래부터만 존재
+        const nx = Math.max(0, x[j] + g), dl = nx - x[j];
+        if (dl !== 0) { for (let i = i0; i < NK; i++) r[i] -= dl * d[i]; x[j] = nx; }
+      }
+    }
+    return x;
+  }
+
+  function pickNotes(E) {
+    let emax = 1e-12;
+    E.forEach(e => { for (const v of e) if (v > emax) emax = v; });
+    const A = E.map(e => {
+      let fm = 0; for (const v of e) if (v > fm) fm = v;
+      return 20 * Math.log10(fm / emax + 1e-12) < OPT.gate ? null : nnls(e);
+    });
+    let gmax = 1e-12;
+    A.forEach(a => { if (a) for (const v of a) if (v > gmax) gmax = v; });
+    const notes = [];
+    const hop = 1 / OPT.fps;
+    A.forEach((a, t) => {
+      if (!a) return;
+      const order = [...a.keys()].sort((p, q) => a[q] - a[p]).slice(0, OPT.maxn);
+      for (const i of order) {
+        if (a[i] <= 0) break;
+        const db = 20 * Math.log10(a[i] / gmax + 1e-12);
+        if (db < OPT.floor) continue;
+        // 소리 세기 = (v/127)^2 이므로 진폭에 맞추려면 v = 127·√(진폭비)
+        const v = Math.max(1, Math.min(127, Math.round(127 * Math.sqrt(a[i] / gmax))));
+        notes.push({m:KEYS[i], v, t: t * hop, d: hop * 0.95});
+      }
+    });
+    return notes;
+  }
+
+  // ======================= 음절 DB 방식 =======================
+  // DB: 한국어의 모든 발음 음절(초성19 × 중성21 × 받침소리8 = 3,192개)을 신경망 TTS로 읽혀
+  //     WORLD로 10ms마다(40ms 이상 분석 창) 분해한 것. 프레임마다
+  //     P[76] 배음 성분 세기(건반 주파수), N[19] 소음 성분(1/3옥타브), fold(4.3kHz 이상 소음)
+  let DBK = null;
+  const CODA_IDX = {'':0, K:1, N:2, T:3, L:4, M:5, P:6, NG:7};
+  function loadDB(buf) {
+    const u8 = new Uint8Array(buf), dv = new DataView(buf);
+    const magic = String.fromCharCode(u8[0], u8[1], u8[2], u8[3]);
+    if (magic !== 'KPD1' && magic !== 'KPD2') throw new Error('bad db');
+    const nk = dv.getUint16(4, true), nb = dv.getUint16(6, true), vmin = dv.getFloat32(8, true);
+    const nOn = magic === 'KPD2' ? dv.getUint16(12, true) : 19;   // 첫소리 종류 (20번째 = 설측음 ㄹ[l])
+    const idx = magic === 'KPD2' ? 16 : 12;
+    const n = nOn * 21 * 8, data = idx + n * 6, fw = nk + nb + 1;
+    const lut = new Float64Array(256); for (let i = 1; i < 256; i++) lut[i] = Math.pow(10, (vmin + i / 2) / 10);
+    const off = new Uint32Array(n), len = new Uint16Array(n);
+    for (let i = 0; i < n; i++) { off[i] = dv.getUint32(idx + i * 6, true); len[i] = dv.getUint16(idx + i * 6 + 4, true); }
+    DBK = {nk, nb, fw, u8, data, off, len, lut, nOn};
+  }
+  // 반음절 DB: 'KPU1'. id = CVi(낱말 첫: 첫소리+모음 앞 반) c*21+j | CVm(낱말 안, "아"+음절에서 잘라냄) 399+c*21+j
+  //            | VC(모음 뒤 반+받침) 819+j*8+받침번호. 앞뒤 반음절은 모음 한가운데에서 이어 붙인다.
+  let DBH = null;
+  function loadDemi(buf) {
+    const u8 = new Uint8Array(buf), dv = new DataView(buf);
+    if (String.fromCharCode(u8[0], u8[1], u8[2], u8[3]) !== 'KPU1') throw new Error('bad demi db');
+    const nk = dv.getUint16(4, true), nb = dv.getUint16(6, true), vmin = dv.getFloat32(8, true), n = dv.getUint16(12, true);
+    const idx = 16, data = idx + n * 6, fw = nk + nb + 1;
+    const lut = new Float64Array(256); for (let i = 1; i < 256; i++) lut[i] = Math.pow(10, (vmin + i / 2) / 10);
+    const off = new Uint32Array(n), len = new Uint16Array(n);
+    for (let i = 0; i < n; i++) { off[i] = dv.getUint32(idx + i * 6, true); len[i] = dv.getUint16(idx + i * 6 + 4, true); }
+    DBH = {nk, nb, fw, u8, data, off, len, lut};
+  }
+  function dbFrames(id, D = DBK) {          // 음절/반음절 → [{P,N,fold}] (선형 파워)
+    const {u8, data, off, len, lut, nk, nb, fw} = D, out = [];
+    for (let f = 0; f < len[id]; f++) {
+      const b = data + off[id] + f * fw;
+      const P = new Float64Array(nk), N = new Float64Array(nb);
+      for (let k = 0; k < nk; k++) P[k] = lut[u8[b + k]];
+      for (let k = 0; k < nb; k++) N[k] = lut[u8[b + nk + k]];
+      out.push({P, N, fold: lut[u8[b + nk + nb]]});
+    }
+    return out;
+  }
+  // 텍스트 → 발음 음절열 (+ 쉼)
+  function toSyllables(text) {
+    const units = syllableUnits(text, true), out = [], plan = prosodyPlan(units);
+    let word = 0, phrase = 0, last = false;
+    const kt = OPT.prosody === 'ktobi';
+    for (const u of units) {
+      if (u.t === 'syl') {
+        // 받침 ㄹ 뒤 ㄹ은 설측음 [l] 음절(20번째 첫소리)을, 그 밖의 ㄹ은 탄설음 [ɾ] 음절을 쓴다
+        let cho = u.cho;
+        const lat = cho === 'l' && OPT.lateral && (OPT.engine === 'demi' ? !!DBH : !!(DBK && DBK.nOn > 19));
+        const ci = lat ? 19 : CHO.indexOf(cho === 'l' ? 'r' : cho), co = CODA_IDX[u.coda || ''];
+        out.push({t:'syl', id: (ci * 21 + u.ji) * 8 + co, coda: co > 0, ci: u.ci, w: word, ph: phrase, u, info: plan.get(u)});
+        last = true;
+      } else if (u.t === 'space' && last) {
+        const gap = kt ? OPT.wordGap : 0.05;                         // 이어 말하기: 낱말 사이에 쉼 없음
+        if (gap > 0) out.push({t:'pause', dur:gap, ci:u.ci, w:word, ph:phrase});
+        word++; last = kt;
+      }
+      else if (u.t === 'punct') { out.push({t:'pause', dur: kt && u.ch === ',' ? 0.2 : 0.32, ci:u.ci, w:word, ph:phrase, end:true, q:u.q}); word++; phrase++; last = false; }
+    }
+    for (let i = 0; i < out.length; i++) if (out[i].t === 'syl') { const n = out[i + 1]; out[i].next = n && n.t === 'syl' ? n.u : null; }
+    const qOf = {}; out.forEach(o => { if (o.end) qOf[o.ph] = o.q; }); out.forEach(o => { o.q = !!qOf[o.ph]; });
+    return out;
+  }
+  // 음절 프레임을 목표 길이로: 변화가 큰 구간(자음·전이)은 보존하고 안정 구간(모음 가운데)을 늘이거나 줄인다
+  const fE = f => { let e = f.fold; for (const v of f.P) e += v * 200; for (const v of f.N) e += v * 100; return e; };
+  function warp(fr, n1) {
+    const n0 = fr.length; if (n0 === n1 || n0 < 2) return fr.slice(0, Math.max(1, n1));
+    // 늘이고 줄이는 건 모음 핵(최대 -12dB 이내)에서만: 자음·가장자리의 약한 구간이 늘어나 틈이 생기지 않게
+    const en = fr.map(fE); let pk = 0; for (const v of en) pk = Math.max(pk, v);
+    let nuc = en.map(v => v > pk * 0.063 ? 1 : 0); if (nuc.reduce((a, b) => a + b, 0) < 2) nuc = nuc.map(() => 1);
+    const db = fr.map(f => { const a = []; for (const v of f.P) a.push(10 * Math.log10(v + 1e-12)); for (const v of f.N) a.push(10 * Math.log10(v + 1e-12)); return a; });
+    const d = db.map((a, t) => { if (!t) return 50; let s = 0; for (let k = 0; k < a.length; k++) s += Math.min(20, Math.abs(Math.max(a[k], -90) - Math.max(db[t - 1][k], -90))); return s / a.length; });
+    d[0] = d[1] || 1;
+    const rate = c => d.map((x, t) => !nuc[t] ? 1 : n1 < n0 ? Math.min(1, c * (0.3 + x)) : 1 + c / (0.3 + x));
+    let lo = 0, hi = n1 < n0 ? 1000 : 1000;
+    for (let it = 0; it < 50; it++) { const c = (lo + hi) / 2, s = rate(c).reduce((a, b) => a + b, 0); if (s > n1) hi = c; else lo = c; }
+    const r = rate((lo + hi) / 2), cum = [0]; for (const x of r) cum.push(cum[cum.length - 1] + x);
+    const out = []; let t = 0;
+    const mix = (a, b, w) => w <= 0 ? a : {P: a.P.map((v, k) => v * (1 - w) + b.P[k] * w), N: a.N.map((v, k) => v * (1 - w) + b.N[k] * w), fold: a.fold * (1 - w) + b.fold * w};
+    for (let j = 0; j < n1; j++) {
+      while (t < n0 - 1 && cum[t + 1] <= j + 0.5) t++;
+      // 늘인 구간은 같은 프레임 반복 대신 이웃 프레임과 섞어 계단 없이
+      const w = r[t] > 1.01 && t < n0 - 1 ? Math.min(1, (j + 0.5 - cum[t]) / r[t]) : 0;
+      out.push(mix(fr[t], fr[Math.min(n0 - 1, t + 1)], w));
+    }
+    return out;
+  }
+  // 문장 조립: 10ms 프레임열 (음절 사이 20ms 교차)
+  // 시간축 늘이기/줄이기 (이웃 프레임 보간)
+  function resample(p, n) {
+    if (!p.length || n <= 0) return [];
+    if (p.length === n) return p.slice();
+    const out = [];
+    for (let j = 0; j < n; j++) {
+      const pos = Math.max(0, Math.min(p.length - 1, (j + 0.5) * p.length / n - 0.5)), a = Math.floor(pos), b = Math.min(p.length - 1, a + 1), w = pos - a;
+      const A = p[a], B = p[b];
+      out.push(w < 1e-3 ? A : {P: A.P.map((v, k) => v * (1 - w) + B.P[k] * w), N: A.N.map((v, k) => v * (1 - w) + B.N[k] * w), fold: A.fold * (1 - w) + B.fold * w});
+    }
+    return out;
+  }
+  // 음절을 첫소리(모음 핵 앞)·모음 핵(최대 -12dB 이내)·끝(받침·감쇠)으로 나눠 각각 목표 길이(프레임)로.
+  // 자음 부분은 녹음 길이의 0.6~1.6배 안에서만 바꿔 자음 소리가 일그러지지 않게 한다
+  function warp3(fr, on, vo, co) {
+    if (fr.length < 3) return resample(fr, Math.max(1, Math.round(on + vo + co)));
+    const en = fr.map(fE); let pk = 0; for (const v of en) pk = Math.max(pk, v);
+    let a = en.findIndex(v => v > pk * 0.063), b = en.length - 1; while (b > a && en[b] <= pk * 0.063) b--;
+    if (a < 0) { a = 0; b = fr.length - 1; }
+    const P0 = fr.slice(0, a), P1 = fr.slice(a, b + 1), P2 = fr.slice(b + 1);
+    const cl = (n0, n1) => n0 === 0 ? 0 : Math.max(Math.round(n0 * 0.6), Math.min(Math.round(n0 * 1.6), Math.round(n1)));
+    return resample(P0, cl(P0.length, on)).concat(resample(P1, Math.max(3, Math.round(vo))), resample(P2, cl(P2.length, co)));
+  }
+  // 첫소리 종류: 파열·파찰음은 막힘(무음) 구간이 신호, 공명음(ㄴㄹㅁㅇ, 설측 ㄹ)은 앞 소리와 이어진다
+  const STOP_ON = new Set([0, 1, 3, 4, 7, 8, 12, 13, 14, 15, 16, 17]);
+  const SON_ON = new Set([2, 5, 6, 11, 19]);
+  // 따로 읽힌 음절의 앞뒤 약한 구간(시작 전 무음, 끝 페이드)을 잘라 음절 사이 틈을 없앤다
+  function trimSyl(fr, onset) {
+    const en = fr.map(fE); let pk = 0; for (const v of en) pk = Math.max(pk, v);
+    const lead = onset === 5 ? 0.03 : 0.001;                                   // 탄설음은 -15dB, 그 밖은 -30dB 미만 앞부분
+    let a = 0; while (a < fr.length - 2 && en[a] < pk * lead) a++;
+    if (STOP_ON.has(onset)) a = Math.max(0, a - 2);                            // 파열음은 막힘 20ms 남김
+    let b = fr.length - 1; while (b > a + 2 && en[b] < pk * 0.03) b--;         // -15dB 미만 끝 페이드
+    return fr.slice(a, b + 1);
+  }
+  // 모음 한가운데에서 앞 반(CV)과 뒤 반(VC)을 20ms 겹쳐 잇기
+  // 두 반음절은 서로 다른 낭독에서 왔기 때문에 같은 모음이라도 음색이 다르다(실측 평균 3.4dB, 다른 모음끼리 3.7dB).
+  // 이음 지점의 건반별 차이를 양쪽에 절반씩, 이음 지점에서 멀어질수록 줄여 가며 보정해 음색이 이어지게 한다.
+  function joinVowel(cv, vc) {
+    if (!cv.length || !vc.length) return cv.concat(vc);
+    const a = cv[cv.length - 1], b = vc[0], L = 6;
+    const lr = (x, y) => (x > 0 && y > 0) ? Math.max(-1.5, Math.min(1.5, Math.log10(x / y))) : 0;   // ±15dB
+    const gP = a.P.map((v, k) => lr(v, b.P[k])), gN = a.N.map((v, k) => lr(v, b.N[k])), gF = lr(a.fold, b.fold);
+    const fix = (f, w) => ({P: f.P.map((v, k) => v * Math.pow(10, gP[k] * w)), N: f.N.map((v, k) => v * Math.pow(10, gN[k] * w)), fold: f.fold * Math.pow(10, gF * w)});
+    const out = cv.map((f, i) => { const d = cv.length - 1 - i; return d < L ? fix(f, -0.5 * (1 - d / L)) : f; });
+    vc.forEach((f, i) => out.push(i < L ? fix(f, 0.5 * (1 - i / L)) : f));
+    return out;
+  }
+  function assembleDB(sy) {
+    const frames = [];
+    const onsetOf = o => Math.floor(Math.floor(o.id / 8) / 21);
+    // 이음 길이: 설측 ㄹ은 길게(끊김 없이), 탄설 ㄹ은 짧게(20ms '톡'이 번지지 않게), 그 밖의 공명음 40ms, 장애음 20ms
+    const xfOf = (o, prevVoiced) => !prevVoiced ? 0 : onsetOf(o) === 19 ? 5 : onsetOf(o) === 5 ? 2 : SON_ON.has(onsetOf(o)) ? 4 : 2;
+    sy.forEach((o, i) => {
+      if (o.t === 'pause') {
+        const n = Math.round(o.dur * OPT.rate / 0.01);
+        for (let k = 0; k < n; k++) frames.push({P:null, ci:o.ci, w:o.w, ph:o.ph, q:o.q});
+        return;
+      }
+      const prev = frames.length ? frames[frames.length - 1] : null;
+      const demi = OPT.engine === 'demi' && DBH;
+      let raw, XF;
+      if (demi) {
+        // 반음절: 앞에 소리가 이어지면 낱말 안 첫소리(CVm), 쉼 뒤면 낱말 첫 첫소리(CVi) + 모음 뒤 반·받침(VC)
+        const c = onsetOf(o), j = Math.floor(o.id / 8) % 21, ki = o.id % 8;
+        // 낱말 안(앞소리와 이어짐)이면 낱말 안 첫소리, 강세구 첫 음절이면(이어 읽기 연음 제외) 낱말 첫 첫소리
+        const medial = !!(prev && prev.P) && !(OPT.prosody === 'ktobi' && o.info && o.info.apInit && !o.u.linked);
+        const body = DBK ? trimSyl(dbFrames(o.id), c) : null;
+        const cvm = medial && c !== 11 ? dbFrames(399 + c * 21 + j, DBH) : [];
+        if (OPT.demiMode === 'hybrid' && body && cvm.length) {
+          // 혼합: 낱말 안 첫소리의 자음 부분(막힘·터짐·전이 시작)만 반음절에서, 모음·받침은 음절 DB에서
+          const en = cvm.map(fE), pk = Math.max(...en);
+          let r = en.findIndex(v => v > pk * 0.25); if (r < 1) r = 1;          // 모음이 -6dB까지 올라온 지점
+          const be = body.map(fE), bpk = Math.max(...be);
+          let q = be.findIndex(v => v > bpk * 0.25); if (q < 0) q = 0;
+          raw = joinVowel(cvm.slice(0, r + 1), body.slice(q + 1));
+        } else if (OPT.demiMode === 'hybrid' && body) {
+          raw = body;
+        } else {
+          let cv = cvm.length ? cvm : dbFrames((c === 19 ? 5 : c) * 21 + j, DBH);
+          if (!cv.length) cv = dbFrames((c === 19 ? 5 : c) * 21 + j, DBH);
+          raw = joinVowel(cv, dbFrames(819 + j * 8 + ki, DBH));
+        }
+        XF = medial ? 1 : 0;
+      } else { raw = trimSyl(dbFrames(o.id), onsetOf(o)); XF = xfOf(o, !!(prev && prev.P)); }
+      let src;
+      if (OPT.prosody === 'ktobi') {
+        // 첫소리·모음 핵·받침을 따로 늘이고 줄여 길이 모델에 맞춘다
+        const D = sylDur(o.u, o.info, o.next), k = OPT.rate / 10;
+        src = warp3(raw, D.on * k, D.vo * k + XF, D.co * k);
+      } else {
+        let d = (o.coda ? 0.25 : 0.21) * OPT.rate;
+        const nx = sy[i + 1];
+        if (!nx || (nx.t === 'pause' && nx.end)) d *= 1.5; else if (nx.t === 'pause') d *= 1.12;
+        src = warp(raw, Math.round(d / 0.01) + XF);
+      }
+      src = src.map(f => Object.assign({ci:o.ci, w:o.w, ph:o.ph, q:o.q, info:o.info}, f));
+      o.f0span = [frames.length - (XF && src.length > XF ? XF : 0), 0];
+      if (XF && src.length > XF) {      // 앞 음절 끝과 교차
+        for (let k = 0; k < XF; k++) {
+          const a = frames[frames.length - XF + k], b = src[k], w = (k + 1) / (XF + 1);
+          frames[frames.length - XF + k] = {P: a.P.map((v, j) => v * (1 - w) + b.P[j] * w), N: a.N.map((v, j) => v * (1 - w) + b.N[j] * w),
+            fold: a.fold * (1 - w) + b.fold * w, ci: w < 0.5 ? a.ci : b.ci, w: b.w, ph: b.ph, q: b.q};
+        }
+        src.splice(0, XF);
+        // 탄설음 ㄹ[ɾ]: 혀끝이 잇몸을 '톡' 치는 순간의 짧은 소리 약화(약 20ms, -9dB)
+        if (onsetOf(o) === 5 && !demi) {      // 반음절은 낱말 안 탄설음을 실제 소리로 가지고 있음
+          const j = frames.length - 1, g = [0.22, 0.5];
+          [j, j + 1].forEach((q, n) => { const f = q <= j ? frames[q] : src[0]; if (!f) return;
+            const nf = Object.assign({}, f, {P: f.P.map(v => v * g[n]), N: f.N.map(v => v * g[n]), fold: f.fold * g[n]});
+            if (q <= j) frames[q] = nf; else src[0] = nf; });
+        }
+      }
+      frames.push(...src);
+      o.f0span[1] = frames.length;
+    });
+    if (OPT.prosody === 'ktobi') {
+      // K-ToBI 음높이: 음절 조절점 → 프레임 보간 → 반음 양자화 (쉼에서 끊김)
+      const segsI = []; let curSeg = [];
+      sy.forEach(o => { if (o.t === 'pause') { if (curSeg.length) segsI.push(curSeg); curSeg = []; } else curSeg.push({s: o.f0span[0], e: o.f0span[1], info: o.info}); });
+      if (curSeg.length) segsI.push(curSeg);
+      for (const sg of segsI) {
+        const pts = f0Points(sg); let cur = null;
+        for (let i = sg[0].s; i < sg[sg.length - 1].e; i++) {
+          const x = frames[i]; if (!x || !x.P) { cur = null; continue; }
+          const f0 = OPT.f0db * Math.pow(2, interpPts(pts, i) / 12), m = 69 + 12 * Math.log2(f0 / 440);
+          if (cur === null || Math.abs(m - cur) > 0.85) cur = Math.round(m);
+          x.f0 = f0; x.f0q = hz(cur);
+        }
+      }
+      return frames;
+    }
+    // (이전 방식) 억양: 구 단위 하강 + 어절 단위 상승, 문장 끝 하강/의문 상승 → 반음 양자화
+    const span = key => { const m = {}; frames.forEach((x, i) => { if (!x.P) return; const k = x[key]; if (!(k in m)) m[k] = [i, i]; m[k][1] = i; }); return m; };
+    const W = span('w'), PH = span('ph'), lastW = {};
+    frames.forEach(x => { if (x.P) lastW[x.ph] = x.w; });
+    let cur = null;
+    frames.forEach((x, i) => {
+      if (!x.P) { cur = null; return; }
+      const pf = (i - PH[x.ph][0]) / Math.max(1, PH[x.ph][1] - PH[x.ph][0]);
+      const wf = (i - W[x.w][0]) / Math.max(1, W[x.w][1] - W[x.w][0]);
+      let f0 = OPT.f0db * (1.08 - 0.16 * pf) * (0.94 + 0.14 * wf);
+      if (lastW[x.ph] === x.w) f0 *= x.q ? 1 + 0.45 * Math.max(0, (wf - 0.55) / 0.45) : 1 - 0.16 * Math.max(0, (wf - 0.45) / 0.55);
+      const m = 69 + 12 * Math.log2(f0 / 440);
+      if (cur === null || Math.abs(m - cur) > 0.85) cur = Math.round(m);
+      x.f0 = f0; x.f0q = hz(cur);
+    });
+    return frames;
+  }
+  // 10ms 프레임 → 건반 파워
+  function stepsFromDB(frames) {
+    const FMAX = KF[NK - 1] * 1.03, foldW = Array.from({length:8}, (_, i) => (0.5 + i / 7) / 8);
+    return frames.map((x, i) => {
+      const pw = new Float64Array(NK);
+      let s = 0;
+      if (x.P) {
+        const f0 = x.f0q;
+        let P = x.P, Nn = x.N;
+        // 안전장치: 배음 성분이 0인데 소음의 대부분이 1kHz 미만이면 모음을 무성으로 잘못 분석한 프레임 →
+        // 소음으로 두면 모든 건반이 한꺼번에 눌리므로 배음 성분으로 되돌린다
+        let ps = 0; for (const v of P) ps += v;
+        if (ps === 0) {
+          let lo = 0, all = 0; Nn.forEach((v, b) => { all += v; if (b < 13) lo += v; });
+          if (all > 0 && lo / all > 0.5) {
+            P = Float64Array.from({length: NK}, (_, k) => { const bp = Math.max(0, Math.min(Nn.length - 1, (k - 1.5) / 4)), b0 = Math.floor(bp), b1 = Math.min(Nn.length - 1, b0 + 1); return Nn[b0] * (1 - (bp - b0)) + Nn[b1] * (bp - b0); });
+            Nn = Nn.map(v => v * 0.05);
+          }
+        } else {
+          // 유성 프레임의 2.5kHz 아래 소음 성분은 배음 성분의 15%까지만 (갈라진 목소리·분석 오차로 생긴
+          // 저음역 소음이 모든 건반을 누르는 것 방지) — 넘치는 만큼은 배음 성분으로 옮긴다
+          P = Float64Array.from(P); Nn = Float64Array.from(Nn);
+          for (let b = 0; b < Nn.length; b++) {
+            const k0 = b * 4, c = Math.min(NK - 1, k0 + 2);
+            if (KF[c] > 2500) break;
+            let pb = 0; for (let k = k0; k < k0 + 4 && k < NK; k++) pb += P[k] / 4;
+            const ex = Nn[b] - 0.15 * pb;
+            if (ex > 0) { Nn[b] -= ex; for (let k = k0; k < k0 + 4 && k < NK; k++) P[k] += ex; }
+          }
+        }
+        for (let h = 1; h * f0 < FMAX; h++) {
+          const f = h * f0, pos = 69 + 12 * Math.log2(f / 440) - KLO;
+          const p0 = Math.max(0, Math.min(NK - 1, Math.floor(pos))), p1 = Math.min(NK - 1, p0 + 1), fr = Math.max(0, Math.min(1, pos - p0));
+          const p = (P[p0] * (1 - fr) + P[p1] * fr) * f0;
+          if (pos >= 0 && p0 < NK) pw[p0] += p * (1 - fr);
+          if (pos >= -1 && p1 < NK && p1 !== p0) pw[p1] += p * fr;
+        }
+        for (let k = 0; k < NK; k++) {
+          const bp = Math.max(0, Math.min(Nn.length - 1, (k - 1.5) / 4)), b0 = Math.floor(bp), b1 = Math.min(Nn.length - 1, b0 + 1), fr = bp - b0;
+          pw[k] += (Nn[b0] * (1 - fr) + Nn[b1] * fr) * KF[k] * 0.0595 * OPT.nsdb;
+        }
+        for (let q = 0; q < 8; q++) pw[NK - 8 + q] += x.fold * foldW[q] * OPT.nsdb;
+        for (let k = 0; k < NK; k++) s += pw[k];
+      }
+      return {t: i * 0.01, pw, ci: x.P ? x.ci : -1, s};
+    });
+  }
+
+  // ======================= 타건 결정: 세기 + 누르는 시간 (동적계획법) =======================
+  // 건반마다 목표 진폭 a(t)(10ms)를 "치는 순간 V, 이후 피아노 고유 감쇠 e^{-d t}, 손을 떼면 소리 끝"인
+  // 음표들의 연속으로 근사한다. 비용 = Σ(a^γ - 피아노^γ)² + λ·(음표 수). 각 음표의 세기 V는 닫힌 해,
+  // 시작·끝 시각은 DP로 최적. → 모음처럼 길게 이어지는 소리는 길게 누르고, 자음·음절 경계에서 새로 친다.
+  // 음 감쇠율(1/s): 실제 피아노는 측정값, 합성 피아노는 근사식
+  function decayRate(m) { return useReal() && OPT.realTpl ? (OPT.decWin === 'early' ? PIANO_M.decE : PIANO_M.dec)[m - KLO] : 0.6 + 2.5 * Math.pow((m - 21) / 87, 1.5); }
+  function noteDP(A, hop) {
+    const T = A.length, notes = [];
+    let amax = 1e-12; for (const a of A) for (const v of a) amax = Math.max(amax, v);
+    const g = OPT.dpGamma, lam = OPT.dpLambda, Lmin = Math.max(1, Math.round(0.03 / hop)), Lmax = Math.round(1.2 / hop);
+    const fl = Math.pow(10, OPT.floor / 20);
+    const y = new Float64Array(T), best = new Float64Array(T + 1), from = new Int32Array(T + 1), vol = new Float64Array(T + 1);
+    for (let k = 0; k < NK; k++) {
+      let any = false;
+      for (let t = 0; t < T; t++) { const a = A[t][k] / amax; y[t] = a > fl ? Math.pow(a, g) : 0; if (y[t] > 0) any = true; }
+      if (!any) continue;
+      const dk = decayRate(KEYS[k]) * g * hop;  // 감쇠 (γ 영역, 프레임당)
+      best.fill(Infinity); best[0] = 0;
+      for (let t = 0; t < T; t++) {
+        if (best[t] === Infinity) continue;
+        if (best[t] + y[t] * y[t] < best[t + 1]) { best[t + 1] = best[t] + y[t] * y[t]; from[t + 1] = -1; }   // 쉼
+        if (y[t] === 0) continue;                                    // 소리가 없는 곳에서 새로 치지 않음
+        let sye = 0, see = 0, syy = 0, e = 1;
+        for (let L = 1; L <= Lmax && t + L <= T; L++) {
+          const yy = y[t + L - 1]; sye += yy * e; see += e * e; syy += yy * yy; e *= Math.exp(-dk);
+          if (L < Lmin) continue;
+          const V = Math.max(0, sye / see), c = best[t] + syy - V * sye + lam;
+          if (c < best[t + L]) { best[t + L] = c; from[t + L] = t; vol[t + L] = V; }
+        }
+      }
+      for (let t = T; t > 0;) {
+        const s = from[t];
+        if (s < 0) { t--; continue; }
+        const a = Math.pow(vol[t], 1 / g);       // 진폭비(최대=1)
+        notes.push({m: KEYS[k], v: Math.max(1, Math.min(127, Math.round(127 * Math.sqrt(a)))), t: s * hop, d: (t - s) * hop});
+        t = s;
+      }
+    }
+    notes.sort((p, q) => p.t - q.t);
+    return notes;
+  }
+  // 10ms 스텝 → 강조/보정 → NNLS(이전 프레임 해에서 시작) → DP
+  function notesFromSteps(steps, eq, pre) {
+    const E = steps.map(x => x.pw.map((v, k) => Math.sqrt(v) * (eq ? 1 : Math.pow(10, Math.max(0, Math.log2(KF[k] / 500)) * pre / 20))));
+    const Eo = eq ? equalize(E) : E;
+    let emax = 1e-12; Eo.forEach(e => { for (const v of e) emax = Math.max(emax, v); });
+    let prev = null;
+    const A = Eo.map(e => {
+      let fm = 0; for (const v of e) fm = Math.max(fm, v);
+      if (20 * Math.log10(fm / emax + 1e-12) < OPT.gate) { prev = null; return new Float64Array(NK); }
+      prev = nnls(e, prev, prev ? 12 : 40); return prev;
+    });
+    return noteDP(A, 0.01);
+  }
+
+  // ---------------- 피아노 음 합성
+  const SR = 44100;
+  function pianoTone(m, L, bright) {
+    const f0 = hz(m), y = new Float32Array(L);
+    const B = 0.00008 * Math.pow(2, (m - 21) / 24);
+    const base = decayRate(m);
+    const nmax = Math.min(18, Math.floor(SR * 0.45 / f0));
+    for (let n = 1; n <= nmax; n++) {
+      const fn = n * f0 * Math.sqrt(1 + B * n * n);
+      const amp = (1 / Math.pow(n, 1.6 - 0.5 * bright)) * (n === 2 ? 1.15 : 1);
+      const r = Math.exp(-base * (1 + 0.45 * (n - 1)) / SR);
+      for (const det of [-0.7, 0.7]) {
+        // 감쇠하는 회전 벡터 점화식 (sin 호출 없이)
+        const w = 2 * Math.PI * fn * Math.pow(2, det / 1200) / SR, cw = r * Math.cos(w), sw = r * Math.sin(w);
+        let s = amp * 0.5 * Math.sin(n), c = amp * 0.5 * Math.cos(n);
+        for (let i = 0; i < L; i++) { y[i] += s; const ns = s * cw + c * sw; c = c * cw - s * sw; s = ns; }
+      }
+    }
+    const att = Math.round(0.003 * SR);
+    for (let i = 0; i < att; i++) y[i] *= i / att;
+    let seed = m * 9973;
+    const nz = Math.round(0.012 * SR);
+    for (let i = 0; i < nz && i < L; i++) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; y[i] += (seed / 0x7fffffff - 0.5) * 0.08 * bright * Math.exp(-6 * i / nz); }
+    let pk = 0; for (const v of y) pk = Math.max(pk, Math.abs(v));
+    for (let i = 0; i < L; i++) y[i] /= pk;
+    return y;
+  }
+
+  // 실제 피아노 음원으로 렌더링: 건반마다 녹음된 소리를 누르는 시간만큼 울리고(자연 감쇠), 떼면 댐퍼로 80ms 안에 멎음.
+  // 세기는 음량((v/127)²)과 밝기(약하게 치면 1극 저역통과 2.5k~20kHz)로
+  function renderSamples(notes, dur) {
+    const rel = Math.round(0.08 * SR);
+    const damp = Float32Array.from({length: rel}, (_, i) => Math.exp(-6 * i / rel));
+    let end = dur; for (const n of notes) end = Math.max(end, n.t + n.d);
+    const out = new Float32Array(Math.ceil((end + 0.4) * SR) + rel);
+    for (const n of notes) {
+      const smp = SAMPLES[n.m]; if (!smp) continue;
+      const s = Math.round(n.t * SR), hold = Math.max(1, Math.round(n.d * SR)), vb = n.v / 127;
+      let g = vb * vb * (OPT.sampleGain === 'norm' ? PIANO_M.gain[n.m - KLO] : OPT.sampleGain === 'peak' ? PIANO_M.gainP[n.m - KLO] : 1);
+      if (n.m > 90) g *= Math.pow(10, -OPT.hiTaper * (n.m - 90) / 18 / 20);   // 실제 피아노 맨 윗음은 날카로워 자음 뭉치가 튀므로 C8까지 점점 줄임
+      const a = OPT.velBright ? 1 - Math.exp(-2 * Math.PI * Math.min(20000, 2500 + 18000 * vb * vb) / SR) : 1;
+      const L = Math.min(smp.length, hold + rel, out.length - s); let y = 0;
+      for (let i = 0; i < L; i++) { y += a * (smp[i] - y); out[s + i] += y * g * (i < hold ? 1 : damp[i - hold]); }
+    }
+    let pk = 1e-9; for (const v of out) pk = Math.max(pk, Math.abs(v));
+    const k = Math.tanh(1.5);
+    for (let i = 0; i < out.length; i++) out[i] = Math.tanh(out[i] / pk * 1.5) / k * 0.9;
+    return out;
+  }
+  function render(notes, dur) {
+    if (useReal()) return renderSamples(notes, dur);
+    // (합성 피아노) 음표마다 세기(v)와 누르는 시간(d)이 다르다: 누르는 동안 자연 감쇠, 떼면 댐퍼로 60ms 안에 멎음
+    const rel = Math.round(0.06 * SR), need = {};
+    for (const n of notes) need[n.m] = Math.max(need[n.m] || 0, Math.max(1, Math.round(n.d * SR)) + rel);
+    const cache = {};
+    const tone = (m, b) => { const k = m + ':' + b; return cache[k] || (cache[k] = pianoTone(m, need[m], b)); };
+    const damp = Float32Array.from({length: rel}, (_, i) => Math.exp(-7 * i / rel));
+    let end = dur; for (const n of notes) end = Math.max(end, n.t + n.d);
+    const out = new Float32Array(Math.ceil((end + 0.3) * SR) + rel);
+    for (const n of notes) {
+      const s = Math.round(n.t * SR), hold = Math.max(1, Math.round(n.d * SR)), vb = n.v / 127, g = vb * vb;
+      const soft = tone(n.m, 0.4), hard = tone(n.m, 1.2);
+      for (let i = 0; i < hold; i++) out[s + i] += (soft[i] * (1 - vb) + hard[i] * vb) * g;
+      for (let i = 0; i < rel; i++) out[s + hold + i] += (soft[hold + i] * (1 - vb) + hard[hold + i] * vb) * g * damp[i];
+    }
+    let pk = 1e-9; for (const v of out) pk = Math.max(pk, Math.abs(v));
+    const k = Math.tanh(1.5);
+    for (let i = 0; i < out.length; i++) out[i] = Math.tanh(out[i] / pk * 1.5) / k * 0.9;
+    return out;
+  }
+
+
+  // ======================= 노래: 악보(가사·음·길이) → 프레임 =======================
+  // score: [{lyr:'반', midi:60, len:4(16분음표 단위)}], 가사나 음이 없으면 쉼표
+  function splitSyl(fr) {            // 첫소리(모음 핵 앞) · 모음 핵(-12dB 이내) · 끝(받침·감쇠)
+    const en = fr.map(fE); let pk = 0; for (const v of en) pk = Math.max(pk, v);
+    let a = en.findIndex(v => v > pk * 0.063), b = en.length - 1; while (b > a && en[b] <= pk * 0.063) b--;
+    if (a < 0) { a = 0; b = fr.length - 1; }
+    return [fr.slice(0, a), fr.slice(a, b + 1), fr.slice(b + 1)];
+  }
+  function sing(score, bpm) {
+    const s16 = 60 / bpm / 4;
+    const items = []; let t = 0;
+    score.forEach((b, i) => { const dur = b.len * s16; items.push({i, t, dur, rest: !b.lyr || !b.midi, midi: b.midi}); t += dur; });
+    // 이어 부르는 음절끼리 표준 발음 (쉼표 = 띄어쓰기)
+    const units = syllableUnits(items.map(it => it.rest ? ' ' : score[it.i].lyr[0]).join(''), false);
+    const uOf = {}; units.forEach(u => { if (u.t === 'syl') uOf[u.ci] = u; });
+    const sung = items.filter(it => !it.rest && uOf[it.i]);
+    const N = Math.ceil(t * 100) + 40;
+    const frames = Array.from({length: N}, () => ({P: null, ci: -1}));
+    // 1) 음절 프레임 준비 + 선행 발성(첫소리 자음을 박보다 먼저) 길이
+    sung.forEach((it, k) => {
+      const u = uOf[it.i];
+      const lat = u.cho === 'l' && OPT.lateral && DBK.nOn > 19;
+      const c = lat ? 19 : CHO.indexOf(u.cho === 'l' ? 'r' : u.cho), co = CODA_IDX[u.coda || ''];
+      it.coda = co > 0;
+      [it.P0, it.P1, it.P2] = splitSyl(trimSyl(dbFrames((c * 21 + u.ji) * 8 + co), c));
+      const prev = sung[k - 1];
+      it.adj = !!prev && Math.abs(prev.t + prev.dur - it.t) < 1e-6;             // 쉼 없이 앞 음에 이어짐
+      const room = it.adj ? Math.floor(prev.dur * 100 * 0.4) : Math.floor(it.t * 100);
+      it.pre = Math.min(it.P0.length, 8, room);                                   // 최대 80ms 먼저
+    });
+    // 2) 배치: [앞 음 끝 - 선행 발성] 첫소리 → 모음(박에 맞춰 시작, 길게 늘임) → 받침 → (다음 음의 첫소리 자리)
+    sung.forEach((it, k) => {
+      const next = sung[k + 1], s0 = Math.round(it.t * 100), e0 = Math.round((it.t + it.dur) * 100);
+      const nextPre = next && next.adj ? next.pre : 0;
+      const onF = resample(it.P0, it.pre);
+      const coN = it.coda ? Math.max(3, Math.min(10, it.P2.length)) : (next && next.adj ? 0 : Math.min(6, it.P2.length));
+      const vN = Math.max(3, e0 - nextPre - coN - s0);
+      const body = onF.concat(resample(it.P1, vN), resample(it.P2.length ? it.P2 : it.P1.slice(-1), coN));
+      let p = s0 - it.pre;
+      body.forEach((f, j) => {
+        if (p + j < 0 || p + j >= N) return;
+        const old = frames[p + j];
+        // 앞 음과 겹치는 첫 두 프레임은 섞어서 잇기
+        const w = j < 2 && old.P ? (j + 1) / 3 : 1;
+        frames[p + j] = w === 1 ? Object.assign({ci: it.i, w: 0, ph: 0, note: it}, f)
+          : {P: old.P.map((v, q) => v * (1 - w) + f.P[q] * w), N: old.N.map((v, q) => v * (1 - w) + f.N[q] * w), fold: old.fold * (1 - w) + f.fold * w, ci: it.i, note: it};
+      });
+    });
+    // 3) 음높이: 악보 음 + 포르타멘토(앞 음에서 90ms 동안 미끄러짐) + 긴 음 비브라토(5.5Hz ±0.35반음)
+    const ss = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
+    frames.forEach((f, i) => {
+      if (!f.P || !f.note) return;
+      const it = f.note, k = sung.indexOf(it), prev = sung[k - 1], tm = i / 100;
+      let st = it.midi;
+      if (it.adj && prev) st = prev.midi + (it.midi - prev.midi) * ss((tm - (it.t - 0.03)) / 0.09);
+      const into = tm - it.t;
+      if (it.dur > 0.5 && into > 0.25) st += 0.35 * Math.sin(2 * Math.PI * 5.5 * into) * Math.min(1, (into - 0.25) / 0.3);
+      f.f0 = hz(st); f.f0q = hz(Math.round(st));
+    });
+    const steps = stepsFromDB(frames);
+    const notes = notesFromSteps(steps, false, OPT.preDB);
+    return {notes, dur: t, ci: frames.map(f => f.P ? f.ci : -1), fps: 100, frames, render: () => render(notes, t)};
+  }
+
+  function perform(text) {
+    if ((DBK && OPT.engine === 'db') || (DBH && OPT.engine === 'demi')) {
+      const sy = toSyllables(text);
+      if (!sy.some(o => o.t === 'syl')) return {notes:[], dur:0, ci:[], fps:100, render: () => new Float32Array(1)};
+      const frames = assembleDB(sy), steps = stepsFromDB(frames), dur = steps.length * 0.01;
+      let notes;
+      if (OPT.mode === 'dp') notes = notesFromSteps(steps, false, OPT.preDB);
+      else { const {E} = keyFrames(steps.map(x => Object.assign({}, x)), false, OPT.preDB); notes = pickNotes(E); }
+      return {notes, dur, ci: steps.map(x => x.ci), fps: 100, frames, render: () => render(notes, dur)};
+    }
+    const ph = toPhonemes(text);
+    const segs = toSegments(ph, OPT.rate);
+    if (!segs.length) return {notes:[], dur:0, ci:[], audio:null};
+    const T = tracks(segs), dur = T.length * DT, st = stepsFromTracks(T);
+    if (OPT.modeRule === 'dp') {
+      const s10 = [];                       // 5ms → 10ms
+      for (let i = 0; i + 1 < st.length; i += 2) s10.push({t: st[i].t, pw: st[i].pw.map((v, k) => (v + st[i + 1].pw[k]) / 2), ci: st[i].s >= st[i + 1].s ? st[i].ci : st[i + 1].ci});
+      const notes = notesFromSteps(s10, false, OPT.pre);
+      return {notes, dur, ci: s10.map(x => x.ci), fps: 100, ph, render: () => render(notes, dur)};
+    }
+    const {E, ci} = keyFrames(st, false, OPT.pre);
+    const notes = pickNotes(E);
+    return {notes, dur, ci, fps:OPT.fps, ph, render: () => render(notes, dur)};
+  }
+  function performAudio(x) {               // 16kHz mono Float32Array
+    const steps = stepsFromAudio(x);
+    let notes, ci = [];
+    if (OPT.mode === 'dp') {
+      const s10 = [];                       // 5ms → 10ms
+      for (let i = 0; i + 1 < steps.length; i += 2) s10.push({t: steps[i].t, pw: steps[i].pw.map((v, k) => (v + steps[i + 1].pw[k]) / 2), ci: -1});
+      notes = notesFromSteps(s10, OPT.eqAudio, 9);
+    } else {
+      const r = keyFrames(steps, OPT.eqAudio, 9); notes = pickNotes(r.E); ci = r.ci;
+    }
+    const dur = steps.length * DT;
+    return {notes, dur, ci, fps:OPT.fps, render: () => render(notes, dur)};
+  }
+
+  return {sing, setSamples: o => { SAMPLES = o; }, _pianoTone: pianoTone, pronounce, syllableUnits, perform, performAudio, loadDB, loadDemi, hasDemi: () => !!DBH, hasDB: () => !!DBK, KLO, KHI, SR, OPT, toPhonemes, toSegments, tracks, toSyllables};
+})();
+// CORE-END ==================================================================
+</script>
+
+<script>
+(() => {
+  const KLO = SP.KLO, KHI = SP.KHI, SR = SP.SR;
+  const canvas = document.getElementById('view');
+  const stage = document.getElementById('stage');
+  const cap = document.getElementById('caption');
+  const credit = document.getElementById('credit');
+  const track = document.getElementById('track');
+  const bpmIn = document.getElementById('bpm');
+  const meter = document.getElementById('meter'), msg = document.getElementById('msg');
+  const btn = document.getElementById('play');
+  const btnLabel = btn.querySelector('span'), btnPath = btn.querySelector('path');
+  const ctx2 = canvas.getContext('2d');
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const COL = {lo:css('--lo'), loD:css('--lo-deep'), hi:css('--hi'), hiD:css('--hi-deep'), stage:css('--stage')};
+  const isBlack = m => [1, 3, 6, 8, 10].includes(m % 12);
+  const LEAD = 2.0;
+  const MAX16 = 16 * 16;                              // 4/4박자 16마디 = 16분음표 256개
+  const PMIN = 45, PMAX = 77, GOOD = [53, 72];        // A2~F5, 잘 들리는 음역 F3~C5
+  const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const nameOf = m => NAMES[m % 12] + (Math.floor(m / 12) - 1);
+  const LENS = [[24, '점온'], [16, '온'], [12, '점2분'], [8, '2분'], [6, '점4분'], [4, '4분'], [3, '점8분'], [2, '8분'], [1.5, '점16분'], [1, '16분']];
+
+  let W = 0, H = 0, dpr = 1, layout = null;
+  let perf = null, actx = null, src = null, startAt = 0, playing = false, preparing = false, ready = false;
+
+  // ======================= 악보 =======================
+  // 예시: 반짝반짝 작은 별 (전래 동요)
+  const EXAMPLE = {bpm: 90, notes: [
+    ['반',60,4],['짝',60,4],['반',67,4],['짝',67,4],['작',69,4],['은',69,4],['별',67,8],
+    ['아',65,4],['름',65,4],['답',64,4],['게',64,4],['비',62,4],['치',62,4],['네',60,8],
+    ['동',67,4],['쪽',67,4],['하',65,4],['늘',65,4],['에',64,4],['서',64,4],['도',62,8],
+    ['서',67,4],['쪽',67,4],['하',65,4],['늘',65,4],['에',64,4],['서',64,4],['도',62,8]]};
+  let score = [];
+  function load() {
+    try { const s = JSON.parse(localStorage.getItem('singing-piano-score') || 'null'); if (s && Array.isArray(s.notes) && s.notes.length) return s; } catch (e) {}
+    return EXAMPLE;
+  }
+  function save() { try { localStorage.setItem('singing-piano-score', JSON.stringify({bpm: +bpmIn.value, notes: score.map(b => [b.lyr, b.midi, b.len])})); } catch (e) {} }
+  const total = () => score.reduce((s, b) => s + b.len, 0);
+  const isRest = b => !b.lyr || !b.midi;
+
+  function blockEl(b, i) {
+    const el = document.createElement('div'); el.className = 'blk';
+    el.innerHTML = '<span class="pos"></span><button type="button" class="del" aria-label="칸 지우기">×</button>'
+      + '<input class="lyr" maxlength="8" aria-label="가사 (한 음절)" placeholder="가사">'
+      + '<select class="pit" aria-label="음"></select><select class="len" aria-label="길이"></select>';
+    const lyr = el.querySelector('.lyr'), pit = el.querySelector('.pit'), len = el.querySelector('.len');
+    pit.add(new Option('–', '')); for (let m = PMAX; m >= PMIN; m--) pit.add(new Option(nameOf(m), m));
+    for (const [v, name] of LENS) len.add(new Option(name, v));
+    lyr.value = b.lyr || ''; pit.value = b.midi ? String(b.midi) : ''; len.value = String(b.len);
+    // 가사: 여러 음절을 붙여 넣으면 다음 칸들로 나눠 넣기
+    let composing = false;
+    lyr.addEventListener('compositionstart', () => composing = true);
+    lyr.addEventListener('compositionend', () => { composing = false; spread(); });
+    lyr.addEventListener('input', () => { if (!composing) spread(); else { b.lyr = [...lyr.value][0] || ''; refresh(); } });
+    function spread() {
+      const chs = [...lyr.value.replace(/\s/g, '')];
+      b.lyr = chs[0] || ''; lyr.value = b.lyr;
+      let k = score.indexOf(b);
+      for (const ch of chs.slice(1)) {
+        k++;
+        if (k >= score.length) { if (total() + (score[k - 1].len) > MAX16) { flash('16마디가 꽉 찼어요'); break; } score.push({lyr: '', midi: score[k - 1].midi, len: score[k - 1].len}); }
+        score[k].lyr = ch;
+      }
+      if (chs.length > 1) { render(); const nx = track.children[Math.min(k + 1, score.length - 1)]; if (nx) nx.querySelector('.lyr').focus(); }
+      else refresh();
+    }
+    lyr.addEventListener('keydown', e => {                                  // 스페이스·Enter = 다음 칸 가사로
+      if ((e.key === ' ' || e.key === 'Enter') && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault(); const k = score.indexOf(b);
+        if (k === score.length - 1) addBlock(); const nx = track.children[k + 1]; if (nx && nx.querySelector) nx.querySelector('.lyr').focus();
+      }
+    });
+    pit.addEventListener('change', () => { b.midi = +pit.value || 0; refresh(); });
+    len.addEventListener('change', () => {
+      const old = b.len; b.len = +len.value;
+      if (total() > MAX16) { b.len = old; len.value = String(old); flash('16마디를 넘을 수 없어요'); return; }
+      refresh();
+    });
+    el.querySelector('.del').addEventListener('click', () => { score.splice(score.indexOf(b), 1); if (!score.length) score.push({lyr: '', midi: 60, len: 4}); render(); });
+    return el;
+  }
+  function render() {                                                     // 칸 전체 다시 그리기
+    track.textContent = '';
+    score.forEach((b, i) => track.appendChild(blockEl(b, i)));
+    const add = document.createElement('button'); add.type = 'button'; add.className = 'add'; add.textContent = '+'; add.setAttribute('aria-label', '칸 추가');
+    add.addEventListener('click', () => { addBlock(); const l = track.children[score.length - 1]; if (l) l.querySelector('.lyr').focus(); });
+    track.appendChild(add);
+    refresh();
+  }
+  function addBlock() {
+    const last = score[score.length - 1] || {midi: 60, len: 4};
+    const len = Math.min(last.len, MAX16 - total());
+    if (len <= 0) { flash('16마디가 꽉 찼어요'); return; }
+    const fit = LENS.map(l => l[0]).find(v => v <= len) || 1;
+    score.push({lyr: '', midi: last.midi || 60, len: fit});
+    render();
+  }
+  function refresh() {                                                    // 마디 위치·쉼표·음역 표시·사용량, 저장
+    let acc = 0;
+    [...track.querySelectorAll('.blk')].forEach((el, i) => {
+      const b = score[i], bar = Math.floor(acc / 16) + 1, beat = (acc % 16) / 4 + 1;
+      el.classList.toggle('bar', acc % 16 === 0 && i > 0);
+      el.querySelector('.pos').textContent = acc % 16 === 0 ? bar + '마디' : '';
+      el.classList.toggle('rest', isRest(b));
+      el.querySelector('.pit').classList.toggle('out', !!b.midi && (b.midi < GOOD[0] || b.midi > GOOD[1]));
+      el.title = bar + '마디 ' + (Number.isInteger(beat) ? beat : beat.toFixed(2)) + '박';
+      acc += b.len;
+    });
+    const t = total(), bars = t / 16;
+    meter.innerHTML = '<b>' + (Number.isInteger(bars) ? bars : bars.toFixed(2).replace(/0$/, '')) + '</b> / 16마디';
+    meter.classList.toggle('full', t >= MAX16);
+    const add = track.querySelector('.add'); if (add) add.disabled = t >= MAX16;
+    perf = null; setCaption(); if (!playing) draw(-0.8);
+    save();
+    clearTimeout(refresh.t); refresh.t = setTimeout(() => { if (ready && !playing) request().catch(() => {}); }, 500);
+  }
+  function flash(t) { msg.textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => msg.textContent = '', 2500); }
+
+  // ======================= 건반 그리기 (실제 피아노 비율) =======================
+  // 흰건반 번호, 검은건반은 도~미(2개)·파~시(3개) 무리 안에서 실제 피아노처럼 고르게 나눈 자리
+  const WIDX = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6];
+  const wIdx = m => 7 * Math.floor(m / 12) + WIDX[m % 12];
+  const BLACK_AT = {1: [0, 0.9], 3: [0, 2.1], 6: [5, 0.857], 8: [5, 2.0], 10: [5, 3.143]};
+  let layers = null;
+  function computeLayout() {
+    const nW = wIdx(KHI) - wIdx(KLO) + 1, ww = W / nW;
+    const kh = Math.round(Math.max(92, Math.min(200, H * 0.25)));       // 흰건반 길이
+    const rail = Math.round(Math.max(13, Math.min(20, kh * 0.1)));      // 검은 뚜껑 + 붉은 펠트
+    const top = H - kh, bw = ww * 0.58, bh = Math.round(kh * 0.635);
+    const pos = {};
+    for (let m = KLO; m <= KHI; m++) {
+      if (!isBlack(m)) pos[m] = {x: (wIdx(m) - wIdx(KLO)) * ww, w: ww, black: false};
+      else { const [pc, c] = BLACK_AT[m % 12], g = m - (m % 12) + pc; pos[m] = {x: (wIdx(g) - wIdx(KLO)) * ww + c * ww - bw / 2, w: bw, black: true}; }
+    }
+    layout = {ww, kh, rail, top, bw, bh, pos, land: top - rail};
+    const felt = Math.max(3, Math.round(rail * 0.32));
+    Object.assign(credit.style, {top: (top - rail + 1) + 'px', height: (rail - felt - 1) + 'px', lineHeight: (rail - felt - 1) + 'px'});
+    layers = {whites: mk(kh), blacks: mk(kh), rail: mk(rail + 10)};
+    paintWhites(layers.whites.getContext('2d')); paintBlacks(layers.blacks.getContext('2d')); paintRail(layers.rail.getContext('2d'));
+  }
+  function mk(h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(W * dpr)); c.height = Math.max(1, Math.round(h * dpr)); c.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0); return c; }
+  function rrect(g, x, y, w, h, r) {
+    g.beginPath();
+    if (g.roundRect) g.roundRect(x, y, w, h, [0, 0, r, r]); else g.rect(x, y, w, h);
+  }
+  function whiteShape(g, p, kh, inset = 0) { rrect(g, p.x + 0.5 + inset, 0, p.w - 1 - 2 * inset, kh - 0.5, Math.min(3, p.w * 0.18)); }
+  function paintWhites(g) {
+    const {kh, pos, ww} = layout, lip = Math.max(4, Math.round(kh * 0.055));
+    g.fillStyle = '#1b1c20'; g.fillRect(0, 0, W, kh);                              // 건반 사이 틈
+    for (let m = KLO; m <= KHI; m++) {
+      const p = pos[m]; if (p.black) continue;
+      const gr = g.createLinearGradient(0, 0, 0, kh);
+      gr.addColorStop(0, '#dcdde1'); gr.addColorStop(0.07, '#f3f3f5'); gr.addColorStop(0.85, '#fbfbfc'); gr.addColorStop(1, '#eeeef1');
+      g.fillStyle = gr; whiteShape(g, p, kh); g.fill();
+      // 앞쪽 턱(손가락이 닿는 모서리)
+      g.fillStyle = 'rgba(0,0,0,.07)'; g.fillRect(p.x + 0.5, kh - lip, p.w - 1, lip - 1);
+      g.fillStyle = 'rgba(255,255,255,.9)'; g.fillRect(p.x + 1, kh - lip, p.w - 2, 1);
+      g.fillStyle = 'rgba(0,0,0,.05)'; g.fillRect(p.x + 0.5, 0, 1, kh - lip);       // 왼쪽 옆면
+    }
+    // 뚜껑이 드리운 그림자
+    const sh = g.createLinearGradient(0, 0, 0, Math.min(14, kh * 0.1));
+    sh.addColorStop(0, 'rgba(0,0,0,.45)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = sh; g.fillRect(0, 0, W, Math.min(14, kh * 0.1));
+    // 가운데 도
+    const c4 = pos[60]; g.fillStyle = '#a3a8b2';
+    g.beginPath(); g.arc(c4.x + c4.w / 2, kh - lip - Math.max(5, ww * 0.6), Math.max(1.2, Math.min(2.5, ww * 0.18)), 0, 7); g.fill();
+  }
+  function blackBody(g, p, bh, body, face, bevelTop, bevelBot) {
+    const bev = Math.max(3, Math.round(bh * 0.1)), r = Math.min(2.5, p.w * 0.2);
+    g.fillStyle = body; rrect(g, p.x, 0, p.w, bh, r); g.fill();
+    const fx = p.x + p.w * 0.12, fw = p.w * 0.76;
+    const gf = g.createLinearGradient(0, 0, 0, bh - bev);                          // 윗면
+    gf.addColorStop(0, face[0]); gf.addColorStop(1, face[1]);
+    g.fillStyle = gf; g.fillRect(fx, 0, fw, bh - bev);
+    const gb = g.createLinearGradient(0, bh - bev, 0, bh - 1);                     // 비스듬한 앞끝
+    gb.addColorStop(0, bevelTop); gb.addColorStop(1, bevelBot);
+    g.fillStyle = gb; rrect(g, fx, bh - bev, fw, bev - 1, Math.min(2, fw * 0.2)); g.fill();
+  }
+  function paintBlacks(g) {
+    const {bh, pos} = layout;
+    for (let m = KLO; m <= KHI; m++) {
+      const p = pos[m]; if (!p.black) continue;
+      g.save(); g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = 4; g.shadowOffsetX = 1.5; g.shadowOffsetY = 2.5;
+      g.fillStyle = '#0b0c0e'; rrect(g, p.x, 0, p.w, bh, Math.min(2.5, p.w * 0.2)); g.fill(); g.restore();
+      blackBody(g, p, bh, '#0b0c0e', ['#16171b', '#2a2c33'], '#3c3f47', '#121317');
+      g.fillStyle = 'rgba(255,255,255,.07)'; g.fillRect(p.x + p.w * 0.12, 1, 1, bh * 0.8);
+    }
+  }
+  function paintRail(g) {
+    const {rail} = layout, felt = Math.max(3, Math.round(rail * 0.32));
+    const gr = g.createLinearGradient(0, 0, 0, rail - felt);                        // 검게 칠한 뚜껑
+    gr.addColorStop(0, '#26282e'); gr.addColorStop(0.35, '#121317'); gr.addColorStop(1, '#060607');
+    g.fillStyle = gr; g.fillRect(0, 0, W, rail - felt);
+    g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(0, 0, W, 1);
+    const gf = g.createLinearGradient(0, rail - felt, 0, rail);                     // 붉은 펠트
+    gf.addColorStop(0, '#b01f4a'); gf.addColorStop(1, '#6c0e2a');
+    g.fillStyle = gf; g.fillRect(0, rail - felt, W, felt);
+  }
+  // 눌린 건반: 음표 색으로 물들고, 눌려 들어간 만큼 위쪽이 어두워짐
+  function pressWhite(g, p, kh, color, v) {
+    g.save(); g.translate(0, layout.top);
+    const gr = g.createLinearGradient(0, 0, 0, kh);
+    gr.addColorStop(0, shade(color, -0.35)); gr.addColorStop(0.12, color); gr.addColorStop(0.9, shade(color, 0.12)); gr.addColorStop(1, shade(color, -0.15));
+    g.globalAlpha = 0.55 + 0.45 * v / 127; g.fillStyle = gr; whiteShape(g, p, kh); g.fill();
+    g.restore();
+  }
+  function pressBlack(g, p, bh, color, v) {
+    g.save(); g.translate(0, layout.top + 1); g.globalAlpha = 0.6 + 0.4 * v / 127;
+    blackBody(g, p, bh - 1, shade(color, -0.55), [shade(color, -0.25), shade(color, 0.05)], shade(color, 0.25), shade(color, -0.4));
+    g.restore();
+  }
+  function shade(hex, k) {
+    const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map(v => Math.round(k < 0 ? v * (1 + k) : v + (255 - v) * k));
+    return 'rgb(' + c.join(',') + ')';
+  }
+
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = stage.clientWidth; H = stage.clientHeight;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    ctx2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    computeLayout();
+  }
+  function rr(x, y, w, h, r) {
+    if (w <= 0 || h <= 0) return;
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    ctx2.beginPath(); ctx2.roundRect ? ctx2.roundRect(x, y, w, h, r) : ctx2.rect(x, y, w, h); ctx2.fill();
+  }
+  // 정렬된 음표에서 화면에 보일 범위만 (긴 문장이어도 가볍게)
+  function firstIdx(notes, t) { let lo = 0, hi = notes.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (notes[mid].t < t) lo = mid + 1; else hi = mid; } return lo; }
+
+  function draw(t) {
+    const {top, land, kh, rail, bh, pos, ww} = layout;
+    ctx2.fillStyle = COL.stage; ctx2.fillRect(0, 0, W, H);
+    ctx2.fillStyle = '#14161b';                                                    // 옥타브 안내선 (도·파)
+    for (let m = KLO; m <= KHI; m++) if (m % 12 === 0 || m % 12 === 5) ctx2.fillRect(Math.round(pos[m].x), 0, 1, land);
+    const speed = land / LEAD, active = {};
+    if (perf && perf.notes.length) {
+      const ns = perf.notes, i0 = firstIdx(ns, t - 1.4);
+      for (const pass of [false, true]) {                                         // 흰건반 음표 먼저, 검은건반 음표를 위에
+        for (let i = i0; i < ns.length && ns[i].t < t + LEAD; i++) {
+          const n = ns[i], p = pos[n.m]; if (p.black !== pass) continue;
+          const on = t >= n.t && t < n.t + n.d; if (on) active[n.m] = n;
+          const y1 = land - (n.t - t) * speed, y0 = land - (n.t + n.d - t) * speed;
+          if (y1 < 0 || y0 > land) continue;
+          const low = n.m < 60;
+          ctx2.globalAlpha = 0.45 + 0.55 * n.v / 127;
+          ctx2.fillStyle = pass ? (low ? COL.loD : COL.hiD) : (low ? COL.lo : COL.hi);
+          const pad = Math.max(0.6, p.w * 0.08);
+          rr(p.x + pad, Math.max(0, y0) + 0.5, p.w - pad * 2, Math.min(land, y1) - Math.max(0, y0) - 1, Math.min(4, p.w * 0.3));
+        }
+      }
+      ctx2.globalAlpha = 1;
+    }
+    // 건반: 흰건반 → 눌린 흰건반 → 검은건반 → 눌린 검은건반 → 뚜껑·펠트 → 닿는 곳 빛
+    ctx2.drawImage(layers.whites, 0, top, W, kh);
+    for (const m in active) { const p = pos[m]; if (!p.black) pressWhite(ctx2, p, kh, m < 60 ? COL.lo : COL.hi, active[m].v); }
+    ctx2.drawImage(layers.blacks, 0, top, W, kh);
+    for (const m in active) { const p = pos[m]; if (p.black) pressBlack(ctx2, p, bh, m < 60 ? COL.lo : COL.hi, active[m].v); }
+    ctx2.drawImage(layers.rail, 0, land, W, rail + 10);
+    for (const m in active) {
+      const p = pos[m], c = m < 60 ? COL.lo : COL.hi, gh = Math.max(10, ww * 1.6);
+      const gr = ctx2.createLinearGradient(0, land - gh, 0, land);
+      gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, c);
+      ctx2.globalAlpha = 0.25 + 0.5 * active[m].v / 127; ctx2.fillStyle = gr; ctx2.fillRect(p.x, land - gh, p.w, gh);
+    }
+    ctx2.globalAlpha = 1;
+    // 지금 부르는 칸·가사
+    if (perf && perf.ci) {
+      const fi = Math.floor(t * 100), cur = fi >= 0 && fi < perf.ci.length ? perf.ci[fi] : -1;
+      markNow(t < 0 ? -1 : cur >= 0 ? cur : -2, t);
+    }
+  }
+  // 자막: 지금 부르는 소절(쉼표로 나뉜 구간)의 가사, 부른 글자는 밝게
+  let capSpans = [], nowIdx = -1;
+  function setCaption() {
+    cap.textContent = ''; capSpans = [];
+    score.forEach((b, i) => { if (isRest(b)) return; const s = document.createElement('span'); s.textContent = b.lyr; s.dataset.i = i; capSpans.push(s); });
+    showPhrase(0);
+  }
+  // 소절: 쉼표에서, 또는 2분음표 이상 긴 음 뒤에서 끊는다 (노래 숨 쉬는 자리)
+  const ends = k => isRest(score[k]) || score[k].len >= 8;
+  function phraseOf(i) {
+    let a = i, b = i;
+    while (a > 0 && !ends(a - 1)) a--;
+    while (b < score.length - 1 && !ends(b)) b++;
+    return [a, b];
+  }
+  let shownPh = null;
+  function showPhrase(i) {
+    let k = i; while (k < score.length && isRest(score[k])) k++;
+    if (k >= score.length) { k = i; while (k > 0 && isRest(score[k])) k--; }
+    const [a, b] = phraseOf(Math.max(0, Math.min(score.length - 1, k)));
+    const key = a + ':' + b; if (key === shownPh) return; shownPh = key;
+    cap.textContent = '';
+    capSpans.filter(s => +s.dataset.i >= a && +s.dataset.i <= b).forEach(s => cap.appendChild(s));
+  }
+  function markNow(cur, t) {
+    if (cur === nowIdx) return;
+    nowIdx = cur;
+    [...track.querySelectorAll('.blk')].forEach((el, i) => el.classList.toggle('now', i === cur));
+    if (cur >= 0) {
+      showPhrase(cur);
+      capSpans.forEach(s => { const i = +s.dataset.i; s.className = i === cur ? 'now' : i < cur ? 'on' : ''; });
+      const el = track.children[cur];
+      if (el && playing) el.scrollIntoView({block: 'nearest', inline: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+    } else if (cur === -1) { capSpans.forEach(s => s.className = ''); showPhrase(0); shownPh = null; showPhrase(0); }
+  }
+
+  // ======================= 계산 (백그라운드 작업자) =======================
+  let dbBuf = null, samples = null, mainLoaded = false, worker = null, seq = 0;
+  const waiting = new Map();
+  function workerMain() {
+    self.onmessage = e => {
+      const d = e.data;
+      try {
+        if (d.type === 'db') SP.loadDB(d.buf);
+        else if (d.type === 'samples') SP.setSamples(d.samples);
+        else if (d.type === 'run') {
+          const p = SP.sing(d.score, d.bpm), audio = p.render();
+          self.postMessage({type: 'done', id: d.id, notes: p.notes, ci: p.ci, dur: p.dur, audio}, [audio.buffer]);
+        }
+      } catch (err) { self.postMessage({type: 'fail', id: d.id, msg: String(err && err.message || err)}); }
+    };
+  }
+  try {
+    const srcText = document.getElementById('core').textContent + '\n;(' + workerMain.toString() + ')();';
+    worker = new Worker(URL.createObjectURL(new Blob([srcText], {type: 'text/javascript'})));
+    worker.onmessage = e => { const d = e.data, w = waiting.get(d.id); if (!w) return; waiting.delete(d.id); d.type === 'done' ? w.res(d) : w.rej(new Error(d.msg)); };
+    worker.onerror = () => { worker = null; const l = [...waiting.values()]; waiting.clear(); l.forEach(w => runMain(w.job).then(w.res, w.rej)); };
+  } catch (e) { worker = null; }
+  function runMain(job) {
+    return new Promise((res, rej) => setTimeout(() => {
+      try {
+        if (!mainLoaded) { if (dbBuf) SP.loadDB(dbBuf); if (samples) SP.setSamples(samples); mainLoaded = true; }
+        const p = SP.sing(job.score, job.bpm); res({notes: p.notes, ci: p.ci, dur: p.dur, audio: p.render()});
+      } catch (e) { rej(e); }
+    }, 30));
+  }
+  function runJob(job) {
+    if (!worker) return runMain(job);
+    return new Promise((res, rej) => { const id = ++seq; waiting.set(id, {res, rej, job}); worker.postMessage(Object.assign({type: 'run', id}, job)); });
+  }
+  const bpmVal = () => Math.max(40, Math.min(200, +bpmIn.value || 90));
+  const keyNow = () => bpmVal() + '|' + JSON.stringify(score.map(b => [b.lyr, b.midi, b.len]));
+  let inflight = null;
+  function request() {
+    const key = keyNow();
+    if (perf && perf.key === key) return Promise.resolve(perf);
+    if (inflight) return inflight.key === key ? inflight.p : inflight.p.catch(() => {}).then(() => request());
+    const job = {score: score.map(b => ({lyr: b.lyr, midi: b.midi, len: b.len})), bpm: bpmVal()};
+    const p = runJob(job).then(r => { inflight = null; r.key = key; if (key === keyNow()) { perf = r; if (!playing) draw(-0.8); } return r; },
+                               e => { inflight = null; throw e; });
+    inflight = {key, p};
+    return p;
+  }
+
+  // ======================= 불러오기 =======================
+  async function fetchDB(name) {
+    const res = await fetch(name); if (!res.ok) throw new Error('unavailable');
+    const bin = atob((await res.text()).trim());
+    const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    if (u8[0] === 0x1f && u8[1] === 0x8b) {
+      if (!('DecompressionStream' in window)) throw new Error('no gzip');
+      return await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    }
+    return u8.buffer;
+  }
+  function decode(ctx, ab) { return new Promise((res, rej) => { const p = ctx.decodeAudioData(ab, res, rej); if (p && p.then) p.then(res, rej); }); }
+  async function loadPiano() {
+    const ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, SR, SR), out = {};
+    await Promise.all(Array.from({length: KHI - KLO + 1}, async (_, k) => {
+      const m = KLO + k, res = await fetch('piano/' + m + '.mp3'); if (!res.ok) throw new Error('piano ' + m);
+      const x = (await decode(ctx, await res.arrayBuffer())).getChannelData(0);
+      let pk = 0; for (let i = 0; i < Math.min(x.length, 4410); i++) pk = Math.max(pk, Math.abs(x[i]));
+      let on = 0; while (on < x.length && Math.abs(x[on]) < pk * 0.02) on++;
+      out[m] = x.slice(Math.max(0, on - 88));
+    }));
+    return out;
+  }
+  async function loadAll() {
+    setBtn('load');
+    const [db, pn] = await Promise.allSettled([fetchDB('korean_syllables.b64.txt'), loadPiano()]);
+    if (pn.status === 'fulfilled') { samples = pn.value; if (worker) worker.postMessage({type: 'samples', samples}); } else credit.hidden = true;
+    if (db.status !== 'fulfilled') { btnLabel.textContent = '음성 데이터를 불러오지 못했어요'; return; }
+    dbBuf = db.value; if (worker) worker.postMessage({type: 'db', buf: dbBuf});
+    ready = true; setBtn('play'); request().catch(() => {});
+  }
+
+  // ======================= 재생 =======================
+  function setBtn(state) {
+    btn.disabled = state === 'load';
+    btn.classList.toggle('stop', state === 'stop');
+    btn.classList.toggle('wait', state === 'load' || state === 'prep');
+    btnLabel.textContent = {load: '불러오는 중', prep: '준비 중', play: '재생', stop: '정지'}[state];
+    btnPath.setAttribute('d', state === 'stop' ? 'M2 2h10v10H2z' : (state === 'load' || state === 'prep') ? 'M7 1a6 6 0 1 0 6 6h-2a4 4 0 1 1-4-4z' : 'M2 1l11 6-11 6z');
+  }
+  function stop() {
+    if (src) { try { src.stop(); } catch (e) {} src = null; }
+    playing = false; preparing = false; setBtn(ready ? 'play' : 'load');
+    nowIdx = null; draw(-0.8);
+  }
+  async function play() {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume();
+    if (!ready) return;
+    if (!score.some(b => !isRest(b))) { flash('가사와 음을 넣어 주세요'); return; }
+    preparing = true; setBtn('prep');
+    let r;
+    try { r = await request(); while (r.key !== keyNow()) r = await request(); }
+    catch (e) { preparing = false; setBtn('play'); flash('만들지 못했어요: ' + e.message); return; }
+    if (!preparing) return;
+    preparing = false;
+    const buf = actx.createBuffer(1, r.audio.length, SR); buf.getChannelData(0).set(r.audio);
+    src = actx.createBufferSource(); src.buffer = buf; src.connect(actx.destination);
+    startAt = actx.currentTime + LEAD; src.start(startAt);
+    src.onended = () => { if (playing) setTimeout(stop, 400); };
+    playing = true; setBtn('stop'); requestAnimationFrame(loop);
+  }
+  function loop() { if (!playing) return; draw(actx.currentTime - startAt); requestAnimationFrame(loop); }
+  document.getElementById('form').addEventListener('submit', e => { e.preventDefault(); if (playing || preparing) stop(); else play(); });
+  bpmIn.addEventListener('change', () => { bpmIn.value = bpmVal(); refresh(); });
+  document.getElementById('clear').addEventListener('click', () => {
+    if (playing || preparing) stop();
+    score = [{lyr: '', midi: 60, len: 4}]; render(); track.querySelector('.lyr').focus();
+  });
+  new ResizeObserver(() => { resize(); if (!playing) draw(-0.8); }).observe(stage);
+
+  const s0 = load();
+  bpmIn.value = s0.bpm || 90;
+  score = s0.notes.map(([lyr, midi, len]) => ({lyr: lyr || '', midi: +midi || 0, len: +len || 4}));
+  resize(); render(); draw(-0.8);
+  loadAll();
+})();
+</script>
