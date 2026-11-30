@@ -185,6 +185,7 @@ const SP = (() => {
     realPiano: true,  // 실제 피아노 음원(불러오면)으로 연주
     realTpl: true,    // 음 고르기(NNLS·DP)에 실제 피아노의 배음 분포·감쇠율 사용
     velBright: true,  // 약하게 친 음은 덜 밝게
+    vibrato: true,    // 노래: 0.5초 넘는 음에 비브라토
     singLambda: 0.1,  // 노래: 음표당 벌점(크면 덜 끊어 침)
     steadyW: 0.15,    // 노래: 모음에서 늘일 안정 구간 비율
     hiTaper: 6,       // 실제 피아노: F#6 위 건반을 C8에서 이만큼(dB) 줄임
@@ -1328,13 +1329,15 @@ const SP = (() => {
           : {P: old.P.map((v, q) => v * (1 - w) + f.P[q] * w), N: old.N.map((v, q) => v * (1 - w) + f.N[q] * w), fold: old.fold * (1 - w) + f.fold * w, ci: it.i, note: it};
       });
     });
-    // 3) 음높이: 악보 음 + 포르타멘토(앞 음에서 90ms 동안 미끄러짐). 피아노는 반음보다 작은 떨림을 낼 수 없어 비브라토는 넣지 않음
+    // 3) 음높이: 악보 음 + 포르타멘토(앞 음에서 90ms 동안 미끄러짐) + 긴 음 비브라토(5.5Hz ±0.35반음)
     const ss = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
     frames.forEach((f, i) => {
       if (!f.P || !f.note) return;
       const it = f.note, k = sung.indexOf(it), prev = sung[k - 1], tm = i / 100;
       let st = it.midi;
       if (it.adj && prev) st = prev.midi + (it.midi - prev.midi) * ss((tm - (it.t - 0.03)) / 0.09);
+      const into = tm - it.t;
+      if (OPT.vibrato && it.dur > 0.5 && into > 0.25) st += 0.35 * Math.sin(2 * Math.PI * 5.5 * into) * Math.min(1, (into - 0.25) / 0.3);
       f.f0 = hz(st); f.f0q = hz(Math.round(st));
     });
     const steps = stepsFromDB(frames);
