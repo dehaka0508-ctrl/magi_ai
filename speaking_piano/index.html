@@ -1126,7 +1126,7 @@ const SP = (() => {
         buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
       }
       SP.loadDB(buf);
-      dbBtn.disabled = false; dbState.textContent = '3,192 음절';
+      dbBtn.disabled = false; dbState.textContent = '3,360 음절';
       if (SP.OPT.engine === 'db') setEngine('db');
     } catch (e) {
       dbState.textContent = '음절 DB를 불러오지 못해 규칙 합성으로 연주해요';
