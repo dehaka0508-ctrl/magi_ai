@@ -1078,10 +1078,13 @@ const SP = (() => {
     const dbBtn = segs[0];
     dbBtn.disabled = true; dbState.textContent = '음절 DB 불러오는 중…';
     try {
-      const res = await fetch('korean_syllables.bin');
+      // 음절 DB: gzip → base64 텍스트로 배포 (아티팩트는 텍스트·이미지 등만 제공하므로)
+      const res = await fetch('korean_syllables.b64.txt');
       if (!res.ok) throw new Error('unavailable');
-      let buf = await res.arrayBuffer();
-      const h = new Uint8Array(buf, 0, 2);
+      const bin = atob((await res.text()).trim());
+      const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      let buf = u8.buffer;
+      const h = u8;
       if (h[0] === 0x1f && h[1] === 0x8b) {          // gzip이면 풀기 (서버가 이미 풀어 준 경우는 그대로)
         if (!('DecompressionStream' in window)) throw new Error('no gzip');
         buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
