@@ -212,6 +212,11 @@ const SP = (() => {
         units.push({t:'lat', ci, p:LATIN[ch.toLowerCase()]});
       } else if (/[.!?,~…;:]/.test(ch)) {
         units.push({t:'punct', ci, q: ch === '?', ch});
+      } else if (ch === '\n' || ch === '\r') {
+        // 줄바꿈은 마침표처럼 끊어 읽기 (이미 문장부호로 끝났으면 그대로)
+        let k = units.length - 1; while (k >= 0 && units[k].t === 'space') k--;
+        if (k >= 0 && units[k].t !== 'punct') units.push({t:'punct', ci, q: false, ch: '.'});
+        else units.push({t:'space', ci});
       } else if (/\s/.test(ch)) {
         units.push({t:'space', ci});
       }
@@ -1676,9 +1681,6 @@ const SP = (() => {
   document.getElementById('form').addEventListener('submit', e => {
     e.preventDefault();
     if (playing || preparing) stop(); else play();
-  });
-  input.addEventListener('keydown', e => {                                         // Enter = 재생, Shift+Enter = 줄바꿈 (한글 조합 중 Enter는 무시)
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); document.getElementById('form').requestSubmit ? document.getElementById('form').requestSubmit() : btn.click(); }
   });
   let deb;
   input.addEventListener('input', () => {
