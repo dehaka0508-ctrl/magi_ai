@@ -9,9 +9,11 @@ Speaking Piano — 텍스트(또는 음성 파일)를 피아노 연주로 바꿔
   3. 배음마다 엔벨로프 세기를 건반에 배치, 소음 성분은 건반 대역폭만큼 적분,
      피아노 음역(4.2kHz) 위 마찰음(ㅅ,ㅊ) 에너지는 최고음 8건반으로 접기
   4. 장기평균스펙트럼(LTAS)을 사람 말소리 기준 모양으로 보정 (≈ 9dB/oct 고음 강조)
-  5. 초당 25 프레임으로 묶고, 합성 피아노와 같은 배음 템플릿으로 NNLS 역산
+  5. 10ms마다 합성 피아노와 같은 배음 템플릿으로 NNLS 역산
      → "어떤 건반을 얼마나 세게 치면 이 소리가 되는가"
-  6. 프레임마다 상위 20개 건반을 velocity = 127·√(진폭비) 로 타건 → MIDI / WAV
+  6. 건반마다 동적계획법(DP)으로 음표의 시작·세기·누르는 시간을 최적화
+     (치면 피아노 고유 감쇠로 줄어들고, 떼면 댐퍼로 멎는 모델과 목표 진폭의 차이 + 음표당 벌점 최소화)
+     → MIDI / WAV.  --mode grid 는 예전 방식(초당 25회 고정 간격 재타건)
 """
 import argparse
 import os
@@ -218,8 +220,59 @@ def templates(keys):
     return D / np.linalg.norm(D, axis=0)
 
 
+def activations(G, keys, gate_db):
+    D = templates(keys)
+    gm = G.max() + 1e-12
+    A = np.zeros_like(G)
+    for t in range(G.shape[1]):
+        if 20 * np.log10(G[:, t].max() / gm + 1e-12) >= gate_db:
+            A[:, t] = nnls(D, G[:, t], maxiter=500)[0]
+    return A
+
+
+def decay_rate(m):
+    return 0.6 + 2.5 * ((m - 21) / 87) ** 1.5
+
+
+def note_dp(A, keys, hop, lam=0.02, gamma=0.5, floor_db=-40):
+    """건반마다 음표(시작, 세기, 길이)를 DP로 최적화 → [(midi, velocity, 시작초, 길이초)]"""
+    T = A.shape[1]; amax = A.max() + 1e-12; fl = 10 ** (floor_db / 20)
+    lmin, lmax = max(1, round(0.03 / hop)), round(1.2 / hop)
+    notes = []
+    for k, m in enumerate(keys):
+        a = A[k] / amax
+        y = np.where(a > fl, a ** gamma, 0.0)
+        if not y.any():
+            continue
+        e = np.exp(-decay_rate(m) * gamma * hop * np.arange(lmax))
+        best = np.full(T + 1, np.inf); best[0] = 0
+        frm = np.full(T + 1, -1); vol = np.zeros(T + 1)
+        for t in range(T):
+            bt = best[t]
+            if bt + y[t] ** 2 < best[t + 1]:
+                best[t + 1] = bt + y[t] ** 2; frm[t + 1] = -1
+            if y[t] == 0:
+                continue
+            L = min(lmax, T - t); yy = y[t:t + L]; ee = e[:L]
+            sye = np.cumsum(yy * ee); see = np.cumsum(ee * ee); syy = np.cumsum(yy * yy)
+            V = np.maximum(0, sye / see); c = bt + syy - V * sye + lam
+            tgt = t + np.arange(1, L + 1)
+            ok = (np.arange(1, L + 1) >= lmin) & (c < best[tgt])
+            best[tgt[ok]] = c[ok]; frm[tgt[ok]] = t; vol[tgt[ok]] = V[ok]
+        t = T
+        while t > 0:
+            s0 = frm[t]
+            if s0 < 0:
+                t -= 1
+                continue
+            amp = vol[t] ** (1 / gamma)
+            notes.append((int(m), int(np.clip(round(127 * np.sqrt(amp)), 1, 127)), s0 * hop, (t - s0) * hop))
+            t = s0
+    return sorted(notes, key=lambda n: n[2])
+
+
 def pick_notes(G, keys, max_notes, gate_db, floor_db):
-    """프레임마다 [(midi, velocity)]"""
+    """고정 간격: 프레임마다 [(midi, velocity)]"""
     D = templates(keys)
     gm = G.max() + 1e-12
     A = np.zeros_like(G)
@@ -254,31 +307,39 @@ def piano_tone(m, length, bright=1.0):
     return y / (np.abs(y).max() + 1e-9)
 
 
-def render_wav(frames_, hop, ratio=0.95, release=0.06):
-    hold = int(ratio * hop * SR); rel = int(release * SR); L = hold + rel
-    fade = np.ones(L); fade[hold:] = np.exp(-np.linspace(0, 7, rel))
+def grid_to_notes(frames_, hop, ratio=0.95):
+    return [(m, v, t * hop, hop * ratio) for t, ns in enumerate(frames_) for m, v in ns]
+
+
+def render_wav(notes, release=0.06):
+    """notes: [(midi, velocity, 시작초, 길이초)] — 누르는 동안 자연 감쇠, 떼면 댐퍼"""
+    rel = int(release * SR)
+    need = {}
+    for m, v, t0, d in notes:
+        need[m] = max(need.get(m, 0), max(1, int(d * SR)) + rel)
     cache = {}
-    out = np.zeros(int((len(frames_) + 2) * hop * SR) + L)
-    for t, notes in enumerate(frames_):
-        s = int(round(t * hop * SR))
-        for m, v in notes:
-            vb = v / 127
-            for b in (0.4, 1.2):
-                if (m, b) not in cache:
-                    cache[(m, b)] = piano_tone(m, L, b) * fade
-            out[s:s + L] += (cache[(m, 0.4)] * (1 - vb) + cache[(m, 1.2)] * vb) * vb * vb
+    end = max([t0 + d for m, v, t0, d in notes] + [0])
+    out = np.zeros(int((end + 0.3) * SR) + rel)
+    damp = np.exp(-np.linspace(0, 7, rel))
+    for m, v, t0, d in notes:
+        for b in (0.4, 1.2):
+            if (m, b) not in cache:
+                cache[(m, b)] = piano_tone(m, need[m], b)
+        s = int(round(t0 * SR)); hold = max(1, int(d * SR)); vb = v / 127
+        y = (cache[(m, 0.4)][:hold + rel] * (1 - vb) + cache[(m, 1.2)][:hold + rel] * vb) * vb * vb
+        y[hold:] *= damp[:len(y) - hold]
+        out[s:s + len(y)] += y
     out = np.tanh(out / (np.abs(out).max() + 1e-9) * 1.5) / np.tanh(1.5)
     return out * 0.9
 
 
-def write_midi(path, frames_, hop, ratio=0.95):
+def write_midi(path, notes):
     import mido
     tpb, tempo = 480, 500000
     s2t = lambda s: int(round(mido.second2tick(s, tpb, tempo)))
     ev = []
-    for t, notes in enumerate(frames_):
-        for m, v in notes:
-            ev.append((s2t(t * hop), 1, m, v)); ev.append((s2t((t + ratio) * hop), 0, m, 0))
+    for m, v, t0, d in notes:
+        ev.append((s2t(t0), 1, m, v)); ev.append((s2t(t0 + d), 0, m, 0))
     ev.sort(key=lambda e: (e[0], e[1]))
     mf = mido.MidiFile(ticks_per_beat=tpb); tr = mido.MidiTrack(); mf.tracks.append(tr)
     tr.append(mido.MetaMessage("set_tempo", tempo=tempo))
@@ -298,14 +359,19 @@ def render_fluidsynth(mid_path, sf2, wav_path):
     return True
 
 
-def convert(x, fps=25, notes=20, low=21, high=108, eq="ltas", pre=9.0, gate=-35, floor=-40, quant=True, fold=True):
-    """음성(16kHz) → (프레임별 노트 리스트, 프레임 길이)"""
+def convert(x, fps=25, notes=20, low=21, high=108, eq="ltas", pre=9.0, gate=-35, floor=-40, quant=True, fold=True,
+            mode="dp", lam=0.02):
+    """음성(16kHz) → [(midi, velocity, 시작초, 길이초)]"""
     an = world_analysis(x) or simple_analysis(x)
     keys = np.arange(max(21, low), min(108, high) + 1)
     T = key_target(*an, keys, quant=quant, fold=fold)
+    if mode == "dp":
+        G, hop = frames(T, 100)
+        G = equalize(G, keys, eq, pre)
+        return note_dp(activations(G, keys, gate), keys, hop, lam=lam, floor_db=floor)
     G, hop = frames(T, fps)
     G = equalize(G, keys, eq, pre)
-    return pick_notes(G, keys, notes, gate, floor), hop
+    return grid_to_notes(pick_notes(G, keys, notes, gate, floor), hop)
 
 
 LTAS_REF_88 = np.array([
@@ -326,7 +392,9 @@ def main():
     p.add_argument("--lang", default="ko", help="TTS 언어 (ko, en, ja ...)")
     p.add_argument("--tts", default="auto", choices=["auto", "gtts", "espeak"])
     p.add_argument("--rate", type=int, default=130, help="espeak 말 속도 (단어/분)")
-    p.add_argument("--fps", type=float, default=25, help="초당 타건 프레임 (높을수록 또렷, 낮을수록 피아노다움)")
+    p.add_argument("--mode", default="dp", choices=["dp", "grid"], help="dp: 세기·누르는 시간 최적화 / grid: 고정 간격 재타건")
+    p.add_argument("--lam", type=float, default=0.02, help="dp 음표당 벌점 (클수록 음표가 적고 길어짐)")
+    p.add_argument("--fps", type=float, default=25, help="grid 모드: 초당 타건 프레임")
     p.add_argument("--notes", type=int, default=20, help="프레임당 최대 동시 타건 수")
     p.add_argument("--floor", type=float, default=-40, help="이보다 작은 음(dB)은 치지 않음")
     p.add_argument("--gate", type=float, default=-35, help="프레임 최대가 이보다 작으면 무음 처리(dB)")
@@ -351,15 +419,16 @@ def main():
     write_wav(a.out + "_voice.wav", x, SA)
 
     print(f"[2/4] 음성 분석 ({'WORLD' if world_analysis is not None and _has_pyworld() else '간이 YIN'}): {len(x)/SA:.2f}초")
-    print(f"[3/4] 건반 역산: {a.fps} fps, 최대 {a.notes}음")
-    fr, hop = convert(x, a.fps, a.notes, a.low, a.high, a.eq, a.pre, a.gate, a.floor, not a.no_quant, not a.no_fold)
-    print(f"      타건 {sum(len(f) for f in fr)}회 / 프레임 {len(fr)}개")
+    print(f"[3/4] 건반 역산: {a.mode} 모드")
+    notes = convert(x, a.fps, a.notes, a.low, a.high, a.eq, a.pre, a.gate, a.floor, not a.no_quant, not a.no_fold,
+                    a.mode, a.lam)
+    print(f"      타건 {len(notes)}회 ({len(notes) / (len(x) / SA):.0f}회/초)")
 
     print("[4/4] 저장")
-    write_midi(a.out + ".mid", fr, hop)
+    write_midi(a.out + ".mid", notes)
     wav = a.out + "_piano.wav"
     if not (a.soundfont and render_fluidsynth(a.out + ".mid", a.soundfont, wav)):
-        write_wav(wav, render_wav(fr, hop))
+        write_wav(wav, render_wav(notes))
     print(f"  원본 음성 : {a.out}_voice.wav\n  피아노 WAV: {wav}\n  MIDI      : {a.out}.mid")
     shutil.rmtree(tmp, ignore_errors=True)
 

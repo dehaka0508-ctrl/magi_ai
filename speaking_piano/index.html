@@ -1,3 +1,4 @@
+<meta charset="utf-8">
 <title>말하는 피아노</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -76,6 +77,16 @@
   }
   .chip button:hover { color: var(--ink); border-color: var(--muted); }
   .chip.err b { color: var(--hi); }
+  .engine { flex: 1 1 100%; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .engine span { margin-right: 4px; }
+  .engine em { font-style: normal; margin-left: auto; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .seg {
+    height: 28px; padding: 0 10px; border-radius: 8px; cursor: pointer;
+    background: transparent; color: var(--muted); border: 1px solid var(--line); font: 13px var(--font-ui);
+  }
+  .seg.on { color: #04140e; background: var(--lo); border-color: var(--lo); }
+  .seg:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+  .seg:disabled { opacity: .45; cursor: default; }
 </style>
 
 <div class="app">
@@ -84,6 +95,12 @@
     <div class="caption" id="caption"></div>
   </div>
   <form class="controls" id="form" autocomplete="off">
+    <div class="engine" id="engineRow" role="radiogroup" aria-label="글자 입력 음성">
+      <span>글자 음성</span>
+      <button type="button" class="seg on" data-engine="db" role="radio" aria-checked="true">음절 DB</button>
+      <button type="button" class="seg" data-engine="rule" role="radio" aria-checked="false">규칙 합성</button>
+      <em id="dbState"></em>
+    </div>
     <div class="chip" id="chip" hidden><span id="chipLabel">내 목소리</span><b id="chipName"></b><button type="button" id="chipClear">글자로 돌아가기</button></div>
     <div class="row">
       <label class="voice-btn" title="내 목소리 녹음 파일로 연주 (가장 또렷함)">
@@ -119,7 +136,15 @@ const SP = (() => {
     rate: 1.15,     // 말 속도 배율 (클수록 느림)
     ns: 1.6,        // 자음 소음(파열·마찰·기식) 세기 배율
     fade: 0.06,     // 쉼 앞 모음을 서서히 줄이는 시간(초) — 문장 끝 '윽' 소리 방지
-    f0: 128         // 기본 목소리 높이(Hz)
+    f0: 128,        // 기본 목소리 높이(Hz)
+    f0db: 190,      // 음절 DB 모드 목소리 높이(Hz)
+    nsdb: 1.0,      // 음절 DB 모드 소음 성분 배율
+    preDB: 9,       // 음절 DB 모드 고음 강조
+    engine: 'db',   // 글자 입력 음성: 'db' = 음절 DB(신경망 TTS 음절 3,192개), 'rule' = 규칙 합성
+    mode: 'dp',     // 음절 DB·녹음 파일: 'dp' = 세기·길이 최적화, 'grid' = 고정 간격 타건
+    modeRule: 'grid', // 규칙 합성 음성은 고정 간격이 더 나음(실측)
+    dpGamma: 0.5,   // DP 비교 영역(진폭^γ, 청감 압축)
+    dpLambda: 0.02  // 음표 하나당 벌점 (클수록 음표가 적고 길어짐)
   };
 
   // ---------------- 한글 분해
@@ -141,17 +166,23 @@ const SP = (() => {
   }
 
   // 텍스트 → [{p, ci, w, ph, q}]  (p 음소, ci 글자 위치, w 단어 번호, ph 구 번호)
-  function toPhonemes(text) {
-    const units = []; // 음절 단위
-    let word = 0, phrase = 0;
-    const out = [];
+  // 영문자·숫자는 한글 읽기로 (DB 모드)
+  const SPELL = {a:'에이',b:'비',c:'씨',d:'디',e:'이',f:'에프',g:'지',h:'에이치',i:'아이',j:'제이',k:'케이',l:'엘',m:'엠',
+                 n:'엔',o:'오',p:'피',q:'큐',r:'알',s:'에스',t:'티',u:'유',v:'브이',w:'더블유',x:'엑스',y:'와이',z:'지',
+                 0:'영',1:'일',2:'이',3:'삼',4:'사',5:'오',6:'육',7:'칠',8:'팔',9:'구'};
+  // 텍스트 → 음절 단위 + 표준 발음 규칙 적용 결과
+  function syllableUnits(text, spell) {
+    const units = [];
     const chars = [...text];
+    const addSyl = (c, ci) => { const k = c - 0xAC00;
+      units.push({t:'syl', ci, cho:CHO[Math.floor(k/588)], ji:Math.floor((k%588)/28), jung:JUNG[Math.floor((k%588)/28)], jong:JONG[k%28]}); };
     // 1) 음절/문자 → 단위
     chars.forEach((ch, ci) => {
       const c = ch.codePointAt(0);
       if (c >= 0xAC00 && c <= 0xD7A3) {
-        const k = c - 0xAC00;
-        units.push({t:'syl', ci, cho:CHO[Math.floor(k/588)], jung:JUNG[Math.floor((k%588)/28)], jong:JONG[k%28]});
+        addSyl(c, ci);
+      } else if (spell && SPELL[ch.toLowerCase()] !== undefined) {
+        for (const h of SPELL[ch.toLowerCase()]) addSyl(h.codePointAt(0), ci);
       } else if (/[a-zA-Z]/.test(ch)) {
         units.push({t:'lat', ci, p:LATIN[ch.toLowerCase()]});
       } else if (/[.!?,~…;:]/.test(ch)) {
@@ -188,6 +219,13 @@ const SP = (() => {
       }
       u.coda = c;
     }
+    return units;
+  }
+
+  function toPhonemes(text) {
+    const units = syllableUnits(text, false);
+    let word = 0, phrase = 0;
+    const out = [];
     // 3) 음소열
     let lastWasSound = false;
     const push = (p, ci) => { out.push({p, ci, w:word, ph:phrase}); lastWasSound = true; };
@@ -392,7 +430,8 @@ const SP = (() => {
   // 스텝 → 타건 프레임(OPT.fps) 평균 + 고음 강조 또는 LTAS 보정
   function keyFrames(steps, eq, pre) {
     const FPS = OPT.fps;
-    const nF = Math.ceil(steps.length * DT * FPS) + 1;
+    const tEnd = steps.length ? steps[steps.length - 1].t : 0;
+    const nF = Math.ceil(tEnd * FPS) + 2;
     const P = Array.from({length:nF}, () => new Float64Array(NK));
     const C = new Float64Array(nF);
     for (const x of steps) {
@@ -548,9 +587,10 @@ const SP = (() => {
     }
     return D; // D[note][keyBin]
   })();
-  function nnls(e) {
-    const x = new Float64Array(NK), r = Float64Array.from(e);
-    for (let it = 0; it < 60; it++) {
+  function nnls(e, init, iters = 60) {
+    const x = init ? Float64Array.from(init) : new Float64Array(NK), r = Float64Array.from(e);
+    if (init) for (let j = 0; j < NK; j++) if (x[j]) for (let i = j; i < NK; i++) r[i] -= x[j] * TPL[j][i];
+    for (let it = 0; it < iters; it++) {
       for (let j = 0; j < NK; j++) {
         const d = TPL[j]; let g = 0;
         for (let i = j; i < NK; i++) g += d[i] * r[i];   // 템플릿은 자기 음 이상에만 존재
@@ -587,20 +627,205 @@ const SP = (() => {
     return notes;
   }
 
+  // ======================= 음절 DB 방식 =======================
+  // DB: 한국어의 모든 발음 음절(초성19 × 중성21 × 받침소리8 = 3,192개)을 신경망 TTS로 읽혀
+  //     WORLD로 10ms마다(40ms 이상 분석 창) 분해한 것. 프레임마다
+  //     P[76] 배음 성분 세기(건반 주파수), N[19] 소음 성분(1/3옥타브), fold(4.3kHz 이상 소음)
+  let DBK = null;
+  const CODA_IDX = {'':0, K:1, N:2, T:3, L:4, M:5, P:6, NG:7};
+  function loadDB(buf) {
+    const u8 = new Uint8Array(buf), dv = new DataView(buf);
+    if (String.fromCharCode(u8[0], u8[1], u8[2], u8[3]) !== 'KPD1') throw new Error('bad db');
+    const nk = dv.getUint16(4, true), nb = dv.getUint16(6, true), vmin = dv.getFloat32(8, true);
+    const n = 19 * 21 * 8, idx = 12, data = idx + n * 6, fw = nk + nb + 1;
+    const lut = new Float64Array(256); for (let i = 1; i < 256; i++) lut[i] = Math.pow(10, (vmin + i / 2) / 10);
+    const off = new Uint32Array(n), len = new Uint16Array(n);
+    for (let i = 0; i < n; i++) { off[i] = dv.getUint32(idx + i * 6, true); len[i] = dv.getUint16(idx + i * 6 + 4, true); }
+    DBK = {nk, nb, fw, u8, data, off, len, lut};
+  }
+  function dbFrames(id) {                    // 음절 → [{P,N,fold}] (선형 파워)
+    const {u8, data, off, len, lut, nk, nb, fw} = DBK, out = [];
+    for (let f = 0; f < len[id]; f++) {
+      const b = data + off[id] + f * fw;
+      const P = new Float64Array(nk), N = new Float64Array(nb);
+      for (let k = 0; k < nk; k++) P[k] = lut[u8[b + k]];
+      for (let k = 0; k < nb; k++) N[k] = lut[u8[b + nk + k]];
+      out.push({P, N, fold: lut[u8[b + nk + nb]]});
+    }
+    return out;
+  }
+  // 텍스트 → 발음 음절열 (+ 쉼)
+  function toSyllables(text) {
+    const units = syllableUnits(text, true), out = [];
+    let word = 0, phrase = 0, last = false;
+    for (const u of units) {
+      if (u.t === 'syl') {
+        let cho = u.cho === 'l' ? 'r' : u.cho;
+        if (cho === 'r' && !last) cho = 'n';
+        const ci = CHO.indexOf(cho), co = CODA_IDX[u.coda || ''];
+        out.push({t:'syl', id: (ci * 21 + u.ji) * 8 + co, coda: co > 0, ci: u.ci, w: word, ph: phrase});
+        last = true;
+      } else if (u.t === 'space' && last) { out.push({t:'pause', dur:0.05, ci:u.ci, w:word, ph:phrase}); word++; last = false; }
+      else if (u.t === 'punct') { out.push({t:'pause', dur:0.32, ci:u.ci, w:word, ph:phrase, end:true, q:u.q}); word++; phrase++; last = false; }
+    }
+    const qOf = {}; out.forEach(o => { if (o.end) qOf[o.ph] = o.q; }); out.forEach(o => { o.q = !!qOf[o.ph]; });
+    return out;
+  }
+  // 음절 프레임을 목표 길이로: 변화가 큰 구간(자음·전이)은 보존하고 안정 구간(모음 가운데)을 늘이거나 줄인다
+  function warp(fr, n1) {
+    const n0 = fr.length; if (n0 === n1 || n0 < 2) return fr.slice(0, Math.max(1, n1));
+    const db = fr.map(f => { const a = []; for (const v of f.P) a.push(10 * Math.log10(v + 1e-12)); for (const v of f.N) a.push(10 * Math.log10(v + 1e-12)); return a; });
+    const d = db.map((a, t) => { if (!t) return 50; let s = 0; for (let k = 0; k < a.length; k++) s += Math.min(20, Math.abs(Math.max(a[k], -90) - Math.max(db[t - 1][k], -90))); return s / a.length; });
+    d[0] = d[1] || 1;
+    const rate = c => d.map(x => n1 < n0 ? Math.min(1, c * (0.3 + x)) : 1 + c / (0.3 + x));
+    let lo = 0, hi = n1 < n0 ? 1000 : 1000;
+    for (let it = 0; it < 50; it++) { const c = (lo + hi) / 2, s = rate(c).reduce((a, b) => a + b, 0); if (s > n1) hi = c; else lo = c; }
+    const r = rate((lo + hi) / 2), cum = [0]; for (const x of r) cum.push(cum[cum.length - 1] + x);
+    const out = []; let t = 0;
+    for (let j = 0; j < n1; j++) { while (t < n0 - 1 && cum[t + 1] <= j + 0.5) t++; out.push(fr[t]); }
+    return out;
+  }
+  // 문장 조립: 10ms 프레임열 (음절 사이 20ms 교차)
+  const XF = 2;
+  function assembleDB(sy) {
+    const frames = [];
+    const sylDur = (o, i) => {
+      let d = (o.coda ? 0.25 : 0.21) * OPT.rate;
+      const nx = sy[i + 1];
+      if (!nx || (nx.t === 'pause' && nx.end)) d *= 1.5; else if (nx.t === 'pause') d *= 1.12;
+      return Math.round(d / 0.01) + XF;
+    };
+    sy.forEach((o, i) => {
+      if (o.t === 'pause') {
+        const n = Math.round(o.dur * OPT.rate / 0.01);
+        for (let k = 0; k < n; k++) frames.push({P:null, ci:o.ci, w:o.w, ph:o.ph, q:o.q});
+        return;
+      }
+      const src = warp(dbFrames(o.id), sylDur(o, i)).map(f => Object.assign({ci:o.ci, w:o.w, ph:o.ph, q:o.q}, f));
+      const prev = frames.length ? frames[frames.length - 1] : null;
+      if (prev && prev.P && src.length > XF) {      // 앞 음절 끝과 교차
+        for (let k = 0; k < XF; k++) {
+          const a = frames[frames.length - XF + k], b = src[k], w = (k + 1) / (XF + 1);
+          frames[frames.length - XF + k] = {P: a.P.map((v, j) => v * (1 - w) + b.P[j] * w), N: a.N.map((v, j) => v * (1 - w) + b.N[j] * w),
+            fold: a.fold * (1 - w) + b.fold * w, ci: w < 0.5 ? a.ci : b.ci, w: b.w, ph: b.ph, q: b.q};
+        }
+        src.splice(0, XF);
+      }
+      frames.push(...src);
+    });
+    // 억양: 구 단위 하강 + 어절 단위 상승, 문장 끝 하강/의문 상승 → 반음 양자화
+    const span = key => { const m = {}; frames.forEach((x, i) => { if (!x.P) return; const k = x[key]; if (!(k in m)) m[k] = [i, i]; m[k][1] = i; }); return m; };
+    const W = span('w'), PH = span('ph'), lastW = {};
+    frames.forEach(x => { if (x.P) lastW[x.ph] = x.w; });
+    let cur = null;
+    frames.forEach((x, i) => {
+      if (!x.P) { cur = null; return; }
+      const pf = (i - PH[x.ph][0]) / Math.max(1, PH[x.ph][1] - PH[x.ph][0]);
+      const wf = (i - W[x.w][0]) / Math.max(1, W[x.w][1] - W[x.w][0]);
+      let f0 = OPT.f0db * (1.08 - 0.16 * pf) * (0.94 + 0.14 * wf);
+      if (lastW[x.ph] === x.w) f0 *= x.q ? 1 + 0.45 * Math.max(0, (wf - 0.55) / 0.45) : 1 - 0.16 * Math.max(0, (wf - 0.45) / 0.55);
+      const m = 69 + 12 * Math.log2(f0 / 440);
+      if (cur === null || Math.abs(m - cur) > 0.85) cur = Math.round(m);
+      x.f0 = f0; x.f0q = hz(cur);
+    });
+    return frames;
+  }
+  // 10ms 프레임 → 건반 파워
+  function stepsFromDB(frames) {
+    const FMAX = KF[NK - 1] * 1.03, foldW = Array.from({length:8}, (_, i) => (0.5 + i / 7) / 8);
+    return frames.map((x, i) => {
+      const pw = new Float64Array(NK);
+      let s = 0;
+      if (x.P) {
+        const f0 = x.f0q;
+        for (let h = 1; h * f0 < FMAX; h++) {
+          const f = h * f0, pos = 69 + 12 * Math.log2(f / 440) - KLO;
+          const p0 = Math.max(0, Math.min(NK - 1, Math.floor(pos))), p1 = Math.min(NK - 1, p0 + 1), fr = Math.max(0, Math.min(1, pos - p0));
+          const p = (x.P[p0] * (1 - fr) + x.P[p1] * fr) * f0;
+          if (pos >= 0 && p0 < NK) pw[p0] += p * (1 - fr);
+          if (pos >= -1 && p1 < NK && p1 !== p0) pw[p1] += p * fr;
+        }
+        for (let k = 0; k < NK; k++) {
+          const bp = Math.max(0, Math.min(x.N.length - 1, (k - 1.5) / 4)), b0 = Math.floor(bp), b1 = Math.min(x.N.length - 1, b0 + 1), fr = bp - b0;
+          pw[k] += (x.N[b0] * (1 - fr) + x.N[b1] * fr) * KF[k] * 0.0595 * OPT.nsdb;
+        }
+        for (let q = 0; q < 8; q++) pw[NK - 8 + q] += x.fold * foldW[q] * OPT.nsdb;
+        for (let k = 0; k < NK; k++) s += pw[k];
+      }
+      return {t: i * 0.01, pw, ci: x.P ? x.ci : -1, s};
+    });
+  }
+
+  // ======================= 타건 결정: 세기 + 누르는 시간 (동적계획법) =======================
+  // 건반마다 목표 진폭 a(t)(10ms)를 "치는 순간 V, 이후 피아노 고유 감쇠 e^{-d t}, 손을 떼면 소리 끝"인
+  // 음표들의 연속으로 근사한다. 비용 = Σ(a^γ - 피아노^γ)² + λ·(음표 수). 각 음표의 세기 V는 닫힌 해,
+  // 시작·끝 시각은 DP로 최적. → 모음처럼 길게 이어지는 소리는 길게 누르고, 자음·음절 경계에서 새로 친다.
+  function decayRate(m) { return 0.6 + 2.5 * Math.pow((m - 21) / 87, 1.5); }   // 합성 피아노 기본음 감쇠(1/s)
+  function noteDP(A, hop) {
+    const T = A.length, notes = [];
+    let amax = 1e-12; for (const a of A) for (const v of a) amax = Math.max(amax, v);
+    const g = OPT.dpGamma, lam = OPT.dpLambda, Lmin = Math.max(1, Math.round(0.03 / hop)), Lmax = Math.round(1.2 / hop);
+    const fl = Math.pow(10, OPT.floor / 20);
+    const y = new Float64Array(T), best = new Float64Array(T + 1), from = new Int32Array(T + 1), vol = new Float64Array(T + 1);
+    for (let k = 0; k < NK; k++) {
+      let any = false;
+      for (let t = 0; t < T; t++) { const a = A[t][k] / amax; y[t] = a > fl ? Math.pow(a, g) : 0; if (y[t] > 0) any = true; }
+      if (!any) continue;
+      const dk = decayRate(KEYS[k]) * g * hop;  // 감쇠 (γ 영역, 프레임당)
+      best.fill(Infinity); best[0] = 0;
+      for (let t = 0; t < T; t++) {
+        if (best[t] === Infinity) continue;
+        if (best[t] + y[t] * y[t] < best[t + 1]) { best[t + 1] = best[t] + y[t] * y[t]; from[t + 1] = -1; }   // 쉼
+        if (y[t] === 0) continue;                                    // 소리가 없는 곳에서 새로 치지 않음
+        let sye = 0, see = 0, syy = 0, e = 1;
+        for (let L = 1; L <= Lmax && t + L <= T; L++) {
+          const yy = y[t + L - 1]; sye += yy * e; see += e * e; syy += yy * yy; e *= Math.exp(-dk);
+          if (L < Lmin) continue;
+          const V = Math.max(0, sye / see), c = best[t] + syy - V * sye + lam;
+          if (c < best[t + L]) { best[t + L] = c; from[t + L] = t; vol[t + L] = V; }
+        }
+      }
+      for (let t = T; t > 0;) {
+        const s = from[t];
+        if (s < 0) { t--; continue; }
+        const a = Math.pow(vol[t], 1 / g);       // 진폭비(최대=1)
+        notes.push({m: KEYS[k], v: Math.max(1, Math.min(127, Math.round(127 * Math.sqrt(a)))), t: s * hop, d: (t - s) * hop});
+        t = s;
+      }
+    }
+    notes.sort((p, q) => p.t - q.t);
+    return notes;
+  }
+  // 10ms 스텝 → 강조/보정 → NNLS(이전 프레임 해에서 시작) → DP
+  function notesFromSteps(steps, eq, pre) {
+    const E = steps.map(x => x.pw.map((v, k) => Math.sqrt(v) * (eq ? 1 : Math.pow(10, Math.max(0, Math.log2(KF[k] / 500)) * pre / 20))));
+    const Eo = eq ? equalize(E) : E;
+    let emax = 1e-12; Eo.forEach(e => { for (const v of e) emax = Math.max(emax, v); });
+    let prev = null;
+    const A = Eo.map(e => {
+      let fm = 0; for (const v of e) fm = Math.max(fm, v);
+      if (20 * Math.log10(fm / emax + 1e-12) < OPT.gate) { prev = null; return new Float64Array(NK); }
+      prev = nnls(e, prev, prev ? 12 : 40); return prev;
+    });
+    return noteDP(A, 0.01);
+  }
+
   // ---------------- 피아노 음 합성
   const SR = 44100;
   function pianoTone(m, L, bright) {
     const f0 = hz(m), y = new Float32Array(L);
     const B = 0.00008 * Math.pow(2, (m - 21) / 24);
-    const base = 0.6 + 2.5 * Math.pow((m - 21) / 87, 1.5);
+    const base = decayRate(m);
     const nmax = Math.min(18, Math.floor(SR * 0.45 / f0));
     for (let n = 1; n <= nmax; n++) {
       const fn = n * f0 * Math.sqrt(1 + B * n * n);
       const amp = (1 / Math.pow(n, 1.6 - 0.5 * bright)) * (n === 2 ? 1.15 : 1);
-      const dec = base * (1 + 0.45 * (n - 1));
+      const r = Math.exp(-base * (1 + 0.45 * (n - 1)) / SR);
       for (const det of [-0.7, 0.7]) {
-        const w = 2 * Math.PI * fn * Math.pow(2, det / 1200) / SR;
-        for (let i = 0; i < L; i++) y[i] += amp * 0.5 * Math.exp(-dec * i / SR) * Math.sin(w * i + n);
+        // 감쇠하는 회전 벡터 점화식 (sin 호출 없이)
+        const w = 2 * Math.PI * fn * Math.pow(2, det / 1200) / SR, cw = r * Math.cos(w), sw = r * Math.sin(w);
+        let s = amp * 0.5 * Math.sin(n), c = amp * 0.5 * Math.cos(n);
+        for (let i = 0; i < L; i++) { y[i] += s; const ns = s * cw + c * sw; c = c * cw - s * sw; s = ns; }
       }
     }
     const att = Math.round(0.003 * SR);
@@ -614,16 +839,19 @@ const SP = (() => {
   }
 
   function render(notes, dur) {
-    const hold = Math.round(0.95 / OPT.fps * SR), rel = Math.round(0.06 * SR), L = hold + rel;
-    const fade = new Float32Array(L).fill(1);
-    for (let i = 0; i < rel; i++) fade[hold + i] = Math.exp(-7 * i / rel);
+    // 음표마다 세기(v)와 누르는 시간(d)이 다르다: 누르는 동안 자연 감쇠, 떼면 댐퍼로 60ms 안에 멎음
+    const rel = Math.round(0.06 * SR), need = {};
+    for (const n of notes) need[n.m] = Math.max(need[n.m] || 0, Math.max(1, Math.round(n.d * SR)) + rel);
     const cache = {};
-    const tone = (m, b) => { const k = m + ':' + b; if (!cache[k]) { const y = pianoTone(m, L, b); for (let i = 0; i < L; i++) y[i] *= fade[i]; cache[k] = y; } return cache[k]; };
-    const out = new Float32Array(Math.ceil((dur + 0.3) * SR) + L);
+    const tone = (m, b) => { const k = m + ':' + b; return cache[k] || (cache[k] = pianoTone(m, need[m], b)); };
+    const damp = Float32Array.from({length: rel}, (_, i) => Math.exp(-7 * i / rel));
+    let end = dur; for (const n of notes) end = Math.max(end, n.t + n.d);
+    const out = new Float32Array(Math.ceil((end + 0.3) * SR) + rel);
     for (const n of notes) {
-      const s = Math.round(n.t * SR), vb = n.v / 127;
-      const soft = tone(n.m, 0.4), hard = tone(n.m, 1.2), g = vb * vb;
-      for (let i = 0; i < L; i++) out[s + i] += (soft[i] * (1 - vb) + hard[i] * vb) * g;
+      const s = Math.round(n.t * SR), hold = Math.max(1, Math.round(n.d * SR)), vb = n.v / 127, g = vb * vb;
+      const soft = tone(n.m, 0.4), hard = tone(n.m, 1.2);
+      for (let i = 0; i < hold; i++) out[s + i] += (soft[i] * (1 - vb) + hard[i] * vb) * g;
+      for (let i = 0; i < rel; i++) out[s + hold + i] += (soft[hold + i] * (1 - vb) + hard[hold + i] * vb) * g * damp[i];
     }
     let pk = 1e-9; for (const v of out) pk = Math.max(pk, Math.abs(v));
     const k = Math.tanh(1.5);
@@ -632,24 +860,44 @@ const SP = (() => {
   }
 
   function perform(text) {
+    if (DBK && OPT.engine === 'db') {
+      const sy = toSyllables(text);
+      if (!sy.some(o => o.t === 'syl')) return {notes:[], dur:0, ci:[], fps:100, render: () => new Float32Array(1)};
+      const frames = assembleDB(sy), steps = stepsFromDB(frames), dur = steps.length * 0.01;
+      let notes;
+      if (OPT.mode === 'dp') notes = notesFromSteps(steps, false, OPT.preDB);
+      else { const {E} = keyFrames(steps.map(x => Object.assign({}, x)), false, OPT.preDB); notes = pickNotes(E); }
+      return {notes, dur, ci: steps.map(x => x.ci), fps: 100, frames, render: () => render(notes, dur)};
+    }
     const ph = toPhonemes(text);
     const segs = toSegments(ph, OPT.rate);
     if (!segs.length) return {notes:[], dur:0, ci:[], audio:null};
-    const T = tracks(segs);
-    const {E, ci} = keyFrames(stepsFromTracks(T), false, OPT.pre);
+    const T = tracks(segs), dur = T.length * DT, st = stepsFromTracks(T);
+    if (OPT.modeRule === 'dp') {
+      const s10 = [];                       // 5ms → 10ms
+      for (let i = 0; i + 1 < st.length; i += 2) s10.push({t: st[i].t, pw: st[i].pw.map((v, k) => (v + st[i + 1].pw[k]) / 2), ci: st[i].s >= st[i + 1].s ? st[i].ci : st[i + 1].ci});
+      const notes = notesFromSteps(s10, false, OPT.pre);
+      return {notes, dur, ci: s10.map(x => x.ci), fps: 100, ph, render: () => render(notes, dur)};
+    }
+    const {E, ci} = keyFrames(st, false, OPT.pre);
     const notes = pickNotes(E);
-    const dur = T.length * DT;
     return {notes, dur, ci, fps:OPT.fps, ph, render: () => render(notes, dur)};
   }
   function performAudio(x) {               // 16kHz mono Float32Array
     const steps = stepsFromAudio(x);
-    const {E, ci} = keyFrames(steps, OPT.eqAudio, 9);
-    const notes = pickNotes(E);
+    let notes, ci = [];
+    if (OPT.mode === 'dp') {
+      const s10 = [];                       // 5ms → 10ms
+      for (let i = 0; i + 1 < steps.length; i += 2) s10.push({t: steps[i].t, pw: steps[i].pw.map((v, k) => (v + steps[i + 1].pw[k]) / 2), ci: -1});
+      notes = notesFromSteps(s10, OPT.eqAudio, 9);
+    } else {
+      const r = keyFrames(steps, OPT.eqAudio, 9); notes = pickNotes(r.E); ci = r.ci;
+    }
     const dur = steps.length * DT;
     return {notes, dur, ci, fps:OPT.fps, render: () => render(notes, dur)};
   }
 
-  return {perform, performAudio, KLO, KHI, SR, OPT, toPhonemes, toSegments, tracks};
+  return {perform, performAudio, loadDB, hasDB: () => !!DBK, KLO, KHI, SR, OPT, toPhonemes, toSegments, tracks, toSyllables};
 })();
 // CORE-END ==================================================================
 
@@ -789,7 +1037,7 @@ const SP = (() => {
   }
 
   async function loadVoice(file) {
-    chip.hidden = false; chip.classList.remove('err');
+    chip.hidden = false; engineRow.hidden = true; chip.classList.remove('err');
     chipLabel.textContent = '불러오는 중'; chipName.textContent = file.name;
     try {
       actx = actx || new (window.AudioContext || window.webkitAudioContext)();
@@ -817,10 +1065,40 @@ const SP = (() => {
       chipName.textContent = 'm4a, mp3, wav 같은 녹음 파일을 골라 주세요';
     }
   }
+  const engineRow = document.getElementById('engineRow'), dbState = document.getElementById('dbState');
+  const segs = [...engineRow.querySelectorAll('.seg')];
+  function setEngine(e) {
+    SP.OPT.engine = e;
+    segs.forEach(b => { const on = b.dataset.engine === e; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+    if (playing) stop();
+    if (!voice) { prepare(); perf.text = input.value; draw(-0.8); }
+  }
+  segs.forEach(b => b.addEventListener('click', () => { if (!b.disabled) setEngine(b.dataset.engine); }));
+  async function loadSyllableDB() {
+    const dbBtn = segs[0];
+    dbBtn.disabled = true; dbState.textContent = '음절 DB 불러오는 중…';
+    try {
+      const res = await fetch('korean_syllables.bin');
+      if (!res.ok) throw new Error('unavailable');
+      let buf = await res.arrayBuffer();
+      const h = new Uint8Array(buf, 0, 2);
+      if (h[0] === 0x1f && h[1] === 0x8b) {          // gzip이면 풀기 (서버가 이미 풀어 준 경우는 그대로)
+        if (!('DecompressionStream' in window)) throw new Error('no gzip');
+        buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      }
+      SP.loadDB(buf);
+      dbBtn.disabled = false; dbState.textContent = '3,192 음절';
+      if (SP.OPT.engine === 'db') setEngine('db');
+    } catch (e) {
+      dbState.textContent = '음절 DB를 불러오지 못해 규칙 합성으로 연주해요';
+      setEngine('rule');
+    }
+  }
+
   fileIn.addEventListener('change', () => { if (playing) stop(); if (fileIn.files[0]) loadVoice(fileIn.files[0]); fileIn.value = ''; });
   document.getElementById('chipClear').addEventListener('click', () => {
     if (playing) stop();
-    voice = null; chip.hidden = true; input.placeholder = '';
+    voice = null; chip.hidden = true; engineRow.hidden = false; input.placeholder = '';
     if (!input.value.trim()) input.value = input.defaultValue;
     prepare(); draw(-0.8);
   });
@@ -869,5 +1147,6 @@ const SP = (() => {
   resize();
   prepare(); perf.text = input.value;
   draw(-0.8);
+  loadSyllableDB();
 })();
 </script>
