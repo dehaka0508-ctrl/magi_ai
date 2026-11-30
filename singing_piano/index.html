@@ -89,13 +89,35 @@
   }
   .blk .st:hover { color: var(--ink); background: var(--line); }
   .blk .st:first-child { border-radius: 5px 0 0 5px; } .blk .st:last-child { border-radius: 0 5px 5px 0; }
-  .blk .lname { height: 12px; text-align: center; font: 10px/12px var(--font-ui); color: var(--muted); }
+  .blk .lname { text-align: center; font: 10px/12px var(--font-ui); color: var(--muted); }
   .blk.rest { background: transparent; border-style: dashed; }
   .blk.rest::after {
     content: "쉼"; position: absolute; top: 3px; left: 50%; transform: translateX(-50%);
     font: 10px var(--font-ui); color: var(--muted);
   }
   .blk.now { border-color: var(--hi); box-shadow: 0 0 0 1px var(--hi) inset; }
+  .blk.sel { border-color: var(--lo); box-shadow: 0 0 0 1px var(--lo) inset; }
+  .blk.drag { opacity: .65; transform: translateY(-4px); z-index: 3; }
+  .blk .ins {
+    position: absolute; top: 1px; right: 22px; width: 18px; height: 16px; border: 0; padding: 0; border-radius: 4px; cursor: pointer;
+    background: transparent; color: var(--muted); font: 14px/16px var(--font-ui);
+  }
+  .blk .ins:hover, .blk .ins:focus-visible { color: var(--ink); background: var(--line); }
+  .blk .mv {
+    display: none; position: absolute; top: 50%; transform: translateY(-50%); z-index: 4;
+    width: 24px; height: 48px; border: 0; border-radius: 7px; padding: 0; cursor: pointer;
+    background: var(--lo); color: #04140e; font: 600 22px/48px var(--font-ui); box-shadow: 0 2px 8px rgba(0,0,0,.5);
+  }
+  .blk.sel.touch .mv { display: block; }
+  .blk .mv.left { left: -13px; } .blk .mv.right { right: -13px; }
+  .blk .grip {
+    height: 16px; display: flex; align-items: center; justify-content: center; border-radius: 4px; cursor: grab;
+    user-select: none; -webkit-user-select: none;
+  }
+  .blk .grip:hover { background: var(--line); }
+  .blk .grip:focus-visible { outline: 2px solid var(--lo); outline-offset: 0; }
+  .blk.drag .grip { cursor: grabbing; }
+  .blk .lname:empty::before { content: "···"; letter-spacing: 1px; }
   .add {
     flex: none; width: 46px; border-radius: 8px; border: 1px dashed var(--line); background: transparent; cursor: pointer;
     color: var(--muted); font: 22px var(--font-ui);
@@ -105,7 +127,7 @@
 
   /* 아래 조작줄 */
   .controls {
-    position: relative; min-width: 0; display: flex; gap: 12px; align-items: center;
+    position: relative; min-width: 0; display: flex; gap: 8px; align-items: center;
     background: var(--panel); border-top: 1px solid var(--line);
     padding-block: 10px 14px;
     padding-left: max(16px, env(safe-area-inset-left, 0px));
@@ -113,10 +135,10 @@
   }
   .bpm { display: flex; align-items: center; gap: 4px; font-size: 15px; color: var(--muted); }
   .bpm input {
-    width: 58px; height: 36px; box-sizing: border-box; border-radius: 8px; border: 1px solid var(--line);
+    width: 50px; height: 36px; box-sizing: border-box; border-radius: 8px; border: 1px solid var(--line);
     background: var(--stage); color: var(--ink); text-align: center; font: 15px var(--font-ui); font-variant-numeric: tabular-nums;
   }
-  .meter { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .meter { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 0; overflow: hidden; }
   .meter b { color: var(--ink); font-weight: 600; }
   .meter.full b { color: var(--hi); }
   .msg:empty { display: none; }
@@ -130,10 +152,12 @@
   }
   .ghost:hover, .ghost:focus-visible { color: var(--ink); border-color: var(--muted); }
   .ghost.icon { width: 40px; padding: 0; display: inline-grid; place-items: center; }
+  .ghost.tog { padding: 0 10px; }
+  .ghost.tog.on { color: #04140e; background: var(--lo); border-color: var(--lo); }
   .ghost.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .spacer { flex: 1; }
   #play {
-    flex: none; height: 46px; padding: 0 20px; border: 0; border-radius: 10px; cursor: pointer;
+    flex: none; height: 46px; padding: 0 16px; border: 0; border-radius: 10px; cursor: pointer;
     background: var(--hi); color: #1a0710; font: 600 16px var(--font-ui);
     display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
   }
@@ -163,6 +187,7 @@
     <label class="bpm" title="빠르기: 1분에 4분음표 몇 개">♩=<input id="bpm" type="number" min="40" max="200" step="1" value="90" aria-label="빠르기 (BPM, 1분에 4분음표 수)"></label>
     <span class="meter" id="meter"></span>
     <span class="spacer"></span>
+    <button type="button" class="ghost tog" id="restrike" aria-pressed="true" title="긴 음 동안 건반을 계속 다시 쳐서 모음 색을 유지 (끄면 누르고만 있기)">연타</button>
     <button type="button" class="ghost icon" id="clear" title="모두 지우기" aria-label="악보 모두 지우기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
     <button id="play" type="submit" disabled><svg viewBox="0 0 14 14"><path d="M2 1l11 6-11 6z"/></svg><span>불러오는 중</span></button>
   </form>
@@ -1470,12 +1495,13 @@ const SP = (() => {
 
   function blockEl(b, i) {
     const el = document.createElement('div'); el.className = 'blk';
-    el.innerHTML = '<span class="pos"></span><button type="button" class="del" aria-label="칸 지우기">×</button>'
+    el.innerHTML = '<span class="pos"></span><button type="button" class="ins" aria-label="뒤에 칸 넣기" title="뒤에 칸 넣기">+</button><button type="button" class="del" aria-label="칸 지우기" title="칸 지우기">×</button>'
+      + '<button type="button" class="mv left" aria-label="왼쪽으로 옮기기">‹</button><button type="button" class="mv right" aria-label="오른쪽으로 옮기기">›</button>'
       + '<input class="lyr" maxlength="8" aria-label="가사 (한 음절)" placeholder="가사">'
       + '<select class="pit" aria-label="음"></select>'
       + '<div class="len" role="spinbutton" tabindex="0" aria-label="길이 (32분음표 개수, 1~64)" aria-valuemin="1" aria-valuemax="64">'
       + '<button type="button" class="st" tabindex="-1" aria-label="짧게">−</button><span class="num"></span><button type="button" class="st" tabindex="-1" aria-label="길게">+</button></div>'
-      + '<span class="lname"></span>';
+      + '<div class="grip" tabindex="0" title="끌어서 순서 바꾸기 · 누른 뒤 ←/→" aria-label="순서 바꾸기: 누른 뒤 왼쪽·오른쪽 화살표 키"><span class="lname"></span></div>';
     const lyr = el.querySelector('.lyr'), pit = el.querySelector('.pit'), len = el.querySelector('.len');
     const num = len.querySelector('.num'), lname = el.querySelector('.lname'), [minus, plus] = len.querySelectorAll('.st');
     pit.add(new Option('–', '')); for (let m = PMAX; m >= PMIN; m--) pit.add(new Option(nameOf(m), m));
@@ -1536,15 +1562,85 @@ const SP = (() => {
       }
     });
     pit.addEventListener('change', () => { b.midi = +pit.value || 0; refresh(); });
-    el.querySelector('.del').addEventListener('click', () => { score.splice(score.indexOf(b), 1); if (!score.length) score.push({lyr: '', midi: 60, len: 8}); render(); });
+    el.querySelector('.del').addEventListener('click', () => { score.splice(score.indexOf(b), 1); if (!score.length) score.push({lyr: '', midi: 60, len: 8}); sel = null; render(); });
+    // 중간 삽입: 이 칸 뒤에 같은 음·길이의 빈 칸 (16마디를 넘지 않게)
+    el.querySelector('.ins').addEventListener('click', () => {
+      const room = MAX - total(); if (room <= 0) { flash('16마디가 꽉 찼어요'); return; }
+      const k = score.indexOf(b); score.splice(k + 1, 0, {lyr: '', midi: b.midi || 60, len: Math.min(b.len, room)});
+      render(); const nx = track.children[k + 1]; if (nx) nx.querySelector('.lyr').focus();
+    });
+    // 순서 바꾸기 — 모바일: 입력 칸 밖을 터치하면 선택, 양옆 화살표로 한 칸씩
+    let ptype = 'mouse';
+    el.addEventListener('pointerdown', e => { ptype = e.pointerType || 'mouse'; }, true);
+    el.addEventListener('click', e => {
+      if (e.target.closest('input, select, .len, .del, .ins, .mv, .grip')) return;
+      select(b, ptype !== 'mouse');
+    });
+    el.querySelector('.mv.left').addEventListener('click', () => move(b, -1));
+    el.querySelector('.mv.right').addEventListener('click', () => move(b, 1));
+    // 데스크톱: 맨 아래 손잡이를 끌어서 옮기기, 누르면 선택돼 ←/→로 한 칸씩
+    const grip = el.querySelector('.grip');
+    grip.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'touch') { select(b, true); return; }
+      if (e.button > 0) return;
+      e.preventDefault(); select(b, false); grip.focus({preventScroll: true});
+      startDrag(b, el, e);
+    });
+    grip.addEventListener('keydown', e => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); select(b, false); move(b, e.key === 'ArrowLeft' ? -1 : 1); }
+      else if (e.key === 'Escape') { sel = null; markSel(); }
+    });
     return el;
   }
+  // ---- 순서 바꾸기
+  let sel = null;                                                          // {b, touch}
+  function markSel() {
+    [...track.querySelectorAll('.blk')].forEach((el, i) => {
+      const on = !!sel && score[i] === sel.b;
+      el.classList.toggle('sel', on); el.classList.toggle('touch', on && sel.touch);
+    });
+  }
+  function select(b, touch) { sel = {b, touch}; markSel(); }
+  function move(b, d) {
+    const i = score.indexOf(b), j = i + d;
+    if (i < 0 || j < 0 || j >= score.length) return;
+    [score[i], score[j]] = [score[j], score[i]];
+    render();
+    const el = track.children[j];
+    if (el) { el.scrollIntoView({block: 'nearest', inline: 'nearest'}); if (!sel.touch) el.querySelector('.grip').focus({preventScroll: true}); }
+  }
+  function startDrag(b, el, e0) {
+    el.classList.add('drag');
+    const onMove = e => {
+      const blks = [...track.querySelectorAll('.blk')], i = score.indexOf(b);
+      let to = 0;                                                          // 포인터가 지나간 칸 가운데 수 = 새 자리
+      blks.forEach((x, k) => { if (x === el) return; const r = x.getBoundingClientRect(); if (e.clientX > r.left + r.width / 2) to++; });
+      if (to !== i) {
+        score.splice(i, 1); score.splice(to, 0, b);
+        const rest = blks.filter(x => x !== el);
+        track.insertBefore(el, rest[to] || track.querySelector('.add'));
+      }
+      // 끌고 있는 곳이 가장자리면 가로로 스크롤
+      const tr = track.getBoundingClientRect();
+      if (e.clientX < tr.left + 30) track.scrollLeft -= 12; else if (e.clientX > tr.right - 30) track.scrollLeft += 12;
+    };
+    const onUp = () => {
+      document.removeEventListener('pointermove', onMove); document.removeEventListener('pointerup', onUp); document.removeEventListener('pointercancel', onUp);
+      el.classList.remove('drag'); render();
+      const k = score.indexOf(b), nel = track.children[k]; if (nel) nel.querySelector('.grip').focus({preventScroll: true});
+    };
+    document.addEventListener('pointermove', onMove); document.addEventListener('pointerup', onUp); document.addEventListener('pointercancel', onUp);
+  }
+  document.addEventListener('pointerdown', e => { if (sel && !e.target.closest('.blk')) { sel = null; markSel(); } });
+
   function render() {                                                     // 칸 전체 다시 그리기
     track.textContent = '';
     score.forEach((b, i) => track.appendChild(blockEl(b, i)));
     const add = document.createElement('button'); add.type = 'button'; add.className = 'add'; add.textContent = '+'; add.setAttribute('aria-label', '칸 추가');
     add.addEventListener('click', () => { addBlock(); const l = track.children[score.length - 1]; if (l) l.querySelector('.lyr').focus(); });
     track.appendChild(add);
+    if (sel && !score.includes(sel.b)) sel = null;
+    markSel();
     refresh();
   }
   function addBlock() {
@@ -1774,6 +1870,7 @@ const SP = (() => {
       const d = e.data;
       try {
         if (d.type === 'db') SP.loadDB(d.buf);
+        else if (d.type === 'opt') Object.assign(SP.OPT, d.opt);
         else if (d.type === 'samples') SP.setSamples(d.samples);
         else if (d.type === 'run') {
           const p = SP.sing(d.score, d.bpm), audio = p.render();
@@ -1801,7 +1898,17 @@ const SP = (() => {
     return new Promise((res, rej) => { const id = ++seq; waiting.set(id, {res, rej, job}); worker.postMessage(Object.assign({type: 'run', id}, job)); });
   }
   const bpmVal = () => Math.max(40, Math.min(200, +bpmIn.value || 90));
-  const keyNow = () => bpmVal() + '|' + JSON.stringify(score.map(b => [b.lyr, b.midi, b.len]));
+  const keyNow = () => bpmVal() + '|' + (SP.OPT.holdVowel ? 'h' : 'r') + '|' + JSON.stringify(score.map(b => [b.lyr, b.midi, b.len]));
+  // 연타 켬/끔 (브라우저에 기억)
+  const rsBtn = document.getElementById('restrike');
+  function setRestrike(on, init) {
+    rsBtn.setAttribute('aria-pressed', String(on)); rsBtn.classList.toggle('on', on);
+    SP.OPT.holdVowel = !on; if (worker) worker.postMessage({type: 'opt', opt: {holdVowel: !on}});
+    try { localStorage.setItem('singing-piano-restrike', on ? '1' : '0'); } catch (e) {}
+    if (!init) { if (playing || preparing) stop(); perf = null; draw(-0.8); if (ready) request().catch(() => {}); }
+  }
+  rsBtn.addEventListener('click', () => setRestrike(rsBtn.getAttribute('aria-pressed') !== 'true'));
+  { let v = '1'; try { v = localStorage.getItem('singing-piano-restrike') ?? '1'; } catch (e) {} setRestrike(v !== '0', true); }
   let inflight = null;
   function request() {
     const key = keyNow();
