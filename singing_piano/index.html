@@ -56,7 +56,7 @@
     padding-right: max(16px, env(safe-area-inset-right, 0px));
   }
   .blk {
-    flex: none; width: 62px; position: relative; display: flex; flex-direction: column; gap: 4px;
+    flex: none; width: 76px; position: relative; display: flex; flex-direction: column; gap: 4px;
     background: var(--cell); border: 1px solid var(--line); border-radius: 8px; padding: 18px 4px 5px;
   }
   .blk.bar { margin-left: 6px; }
@@ -77,6 +77,19 @@
   .blk input { font: 18px var(--font-cap); height: 34px; }
   .blk input:focus-visible, .blk select:focus-visible { outline: 2px solid var(--lo); outline-offset: 0; }
   .blk select.out { color: var(--warn); border-color: #5a4426; }
+  .blk .len {
+    display: flex; align-items: center; height: 30px; border-radius: 6px; border: 1px solid var(--line); background: var(--stage);
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  .blk .len:focus-visible { outline: 2px solid var(--lo); outline-offset: 0; }
+  .blk .len .num { flex: 1; text-align: center; font: 600 14px var(--font-ui); font-variant-numeric: tabular-nums; }
+  .blk .st {
+    flex: none; width: 22px; height: 100%; border: 0; padding: 0; background: transparent; color: var(--muted); cursor: pointer;
+    font: 16px/1 var(--font-ui); touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  .blk .st:hover { color: var(--ink); background: var(--line); }
+  .blk .st:first-child { border-radius: 5px 0 0 5px; } .blk .st:last-child { border-radius: 0 5px 5px 0; }
+  .blk .lname { height: 12px; text-align: center; font: 10px/12px var(--font-ui); color: var(--muted); }
   .blk.rest { background: transparent; border-style: dashed; }
   .blk.rest::after {
     content: "쉼"; position: absolute; top: 3px; left: 50%; transform: translateX(-50%);
@@ -1290,9 +1303,9 @@ const SP = (() => {
     return head.concat(resample(fr.slice(best, best + w), Math.max(2, n - head.length - tail.length)), tail);
   }
   function sing(score, bpm) {
-    const s16 = 60 / bpm / 4;
+    const s32 = 60 / bpm / 8;                    // 길이 단위 = 32분음표
     const items = []; let t = 0;
-    score.forEach((b, i) => { const dur = b.len * s16; items.push({i, t, dur, rest: !b.lyr || !b.midi, midi: b.midi}); t += dur; });
+    score.forEach((b, i) => { const dur = b.len * s32; items.push({i, t, dur, rest: !b.lyr || !b.midi, midi: b.midi}); t += dur; });
     // 이어 부르는 음절끼리 표준 발음 (쉼표 = 띄어쓰기)
     const units = syllableUnits(items.map(it => it.rest ? ' ' : score[it.i].lyr[0]).join(''), false);
     const uOf = {}; units.forEach(u => { if (u.t === 'syl') uOf[u.ci] = u; });
@@ -1421,28 +1434,36 @@ const SP = (() => {
   const COL = {lo:css('--lo'), loD:css('--lo-deep'), hi:css('--hi'), hiD:css('--hi-deep'), stage:css('--stage')};
   const isBlack = m => [1, 3, 6, 8, 10].includes(m % 12);
   const LEAD = 2.0;
-  const MAX16 = 16 * 16;                              // 4/4박자 16마디 = 16분음표 256개
+  const MAX = 16 * 32;                                // 4/4박자 16마디 = 32분음표 512개
+  const LMAX = 64;                                    // 한 칸 최대 = 온음표 두 개
   const PMIN = 45, PMAX = 77, GOOD = [53, 72];        // A2~F5, 잘 들리는 음역 F3~C5
   const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const nameOf = m => NAMES[m % 12] + (Math.floor(m / 12) - 1);
-  const LENS = [[24, '점온'], [16, '온'], [12, '점2분'], [8, '2분'], [6, '점4분'], [4, '4분'], [3, '점8분'], [2, '8분'], [1.5, '점16분'], [1, '16분']];
+  // 32분음표 개수 → 음표 이름 (딱 맞을 때만 표시)
+  const LNAME = {64: '온×2', 48: '점온', 32: '온', 24: '점2분', 16: '2분', 12: '점4분', 8: '4분', 6: '점8분', 4: '8분', 3: '점16분', 2: '16분', 1: '32분'};
 
   let W = 0, H = 0, dpr = 1, layout = null;
   let perf = null, actx = null, src = null, startAt = 0, playing = false, preparing = false, ready = false;
 
   // ======================= 악보 =======================
   // 예시: 반짝반짝 작은 별 (전래 동요)
-  const EXAMPLE = {bpm: 90, notes: [
-    ['반',60,4],['짝',60,4],['반',67,4],['짝',67,4],['작',69,4],['은',69,4],['별',67,8],
-    ['아',65,4],['름',65,4],['답',64,4],['게',64,4],['비',62,4],['치',62,4],['네',60,8],
-    ['동',67,4],['쪽',67,4],['하',65,4],['늘',65,4],['에',64,4],['서',64,4],['도',62,8],
-    ['서',67,4],['쪽',67,4],['하',65,4],['늘',65,4],['에',64,4],['서',64,4],['도',62,8]]};
+  const EXAMPLE = {v: 2, bpm: 90, notes: [
+    ['반',60,8],['짝',60,8],['반',67,8],['짝',67,8],['작',69,8],['은',69,8],['별',67,16],
+    ['아',65,8],['름',65,8],['답',64,8],['게',64,8],['비',62,8],['치',62,8],['네',60,16],
+    ['동',67,8],['쪽',67,8],['하',65,8],['늘',65,8],['에',64,8],['서',64,8],['도',62,16],
+    ['서',67,8],['쪽',67,8],['하',65,8],['늘',65,8],['에',64,8],['서',64,8],['도',62,16]]};
   let score = [];
   function load() {
-    try { const s = JSON.parse(localStorage.getItem('singing-piano-score') || 'null'); if (s && Array.isArray(s.notes) && s.notes.length) return s; } catch (e) {}
+    try {
+      const s = JSON.parse(localStorage.getItem('singing-piano-score') || 'null');
+      if (s && Array.isArray(s.notes) && s.notes.length) {
+        if (s.v !== 2) s.notes = s.notes.map(([l, m, n]) => [l, m, Math.max(1, Math.round((+n || 4) * 2))]);   // 이전 16분음표 단위
+        return s;
+      }
+    } catch (e) {}
     return EXAMPLE;
   }
-  function save() { try { localStorage.setItem('singing-piano-score', JSON.stringify({bpm: +bpmIn.value, notes: score.map(b => [b.lyr, b.midi, b.len])})); } catch (e) {} }
+  function save() { try { localStorage.setItem('singing-piano-score', JSON.stringify({v: 2, bpm: +bpmIn.value, notes: score.map(b => [b.lyr, b.midi, b.len])})); } catch (e) {} }
   const total = () => score.reduce((s, b) => s + b.len, 0);
   const isRest = b => !b.lyr || !b.midi;
 
@@ -1450,11 +1471,46 @@ const SP = (() => {
     const el = document.createElement('div'); el.className = 'blk';
     el.innerHTML = '<span class="pos"></span><button type="button" class="del" aria-label="칸 지우기">×</button>'
       + '<input class="lyr" maxlength="8" aria-label="가사 (한 음절)" placeholder="가사">'
-      + '<select class="pit" aria-label="음"></select><select class="len" aria-label="길이"></select>';
+      + '<select class="pit" aria-label="음"></select>'
+      + '<div class="len" role="spinbutton" tabindex="0" aria-label="길이 (32분음표 개수, 1~64)" aria-valuemin="1" aria-valuemax="64">'
+      + '<button type="button" class="st" tabindex="-1" aria-label="짧게">−</button><span class="num"></span><button type="button" class="st" tabindex="-1" aria-label="길게">+</button></div>'
+      + '<span class="lname"></span>';
     const lyr = el.querySelector('.lyr'), pit = el.querySelector('.pit'), len = el.querySelector('.len');
+    const num = len.querySelector('.num'), lname = el.querySelector('.lname'), [minus, plus] = len.querySelectorAll('.st');
     pit.add(new Option('–', '')); for (let m = PMAX; m >= PMIN; m--) pit.add(new Option(nameOf(m), m));
-    for (const [v, name] of LENS) len.add(new Option(name, v));
-    lyr.value = b.lyr || ''; pit.value = b.midi ? String(b.midi) : ''; len.value = String(b.len);
+    const showLen = () => { num.textContent = b.len; lname.textContent = LNAME[b.len] || ''; len.setAttribute('aria-valuenow', b.len); len.setAttribute('aria-valuetext', b.len + (LNAME[b.len] ? ' (' + LNAME[b.len] + ')' : '')); };
+    lyr.value = b.lyr || ''; pit.value = b.midi ? String(b.midi) : ''; showLen();
+    // 길이 바꾸기: 1~64, 16마디(512)를 넘으면 멈춤
+    function change(d) {
+      const nv = Math.max(1, Math.min(LMAX, b.len + d));
+      if (nv === b.len) return false;
+      if (total() - b.len + nv > MAX) { flash('16마디를 넘을 수 없어요'); return false; }
+      b.len = nv; showLen(); refresh(); return true;
+    }
+    // 꾹 누르면 점점 빨라지며 반복 (처음 0.38초 기다린 뒤 0.8배씩 빨라져 최소 35ms 간격)
+    function hold(btnEl, d) {
+      let timer = null;
+      const stop = () => { clearTimeout(timer); timer = null; };
+      btnEl.addEventListener('pointerdown', e => {
+        if (e.button > 0) return;
+        e.preventDefault(); len.focus({preventScroll: true});
+        if (!change(d)) return;
+        let delay = 380;
+        const tick = () => { timer = setTimeout(() => { if (!change(d)) return stop(); delay = Math.max(35, delay * 0.8); tick(); }, delay); };
+        tick();
+        try { btnEl.setPointerCapture(e.pointerId); } catch (_) {}
+      });
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => btnEl.addEventListener(ev, stop));
+      btnEl.addEventListener('contextmenu', e => e.preventDefault());
+      btnEl.addEventListener('click', e => { if (e.detail === 0) change(d); });   // 키보드로 누른 경우
+    }
+    hold(minus, -1); hold(plus, 1);
+    len.addEventListener('keydown', e => {
+      const d = {ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 8, PageDown: -8}[e.key];
+      if (d) { e.preventDefault(); change(d); }
+      else if (e.key === 'Home') { e.preventDefault(); change(1 - b.len); }
+      else if (e.key === 'End') { e.preventDefault(); change(LMAX - b.len); }
+    });
     // 가사: 여러 음절을 붙여 넣으면 다음 칸들로 나눠 넣기
     let composing = false;
     lyr.addEventListener('compositionstart', () => composing = true);
@@ -1466,7 +1522,7 @@ const SP = (() => {
       let k = score.indexOf(b);
       for (const ch of chs.slice(1)) {
         k++;
-        if (k >= score.length) { if (total() + (score[k - 1].len) > MAX16) { flash('16마디가 꽉 찼어요'); break; } score.push({lyr: '', midi: score[k - 1].midi, len: score[k - 1].len}); }
+        if (k >= score.length) { if (total() + (score[k - 1].len) > MAX) { flash('16마디가 꽉 찼어요'); break; } score.push({lyr: '', midi: score[k - 1].midi, len: score[k - 1].len}); }
         score[k].lyr = ch;
       }
       if (chs.length > 1) { render(); const nx = track.children[Math.min(k + 1, score.length - 1)]; if (nx) nx.querySelector('.lyr').focus(); }
@@ -1479,12 +1535,7 @@ const SP = (() => {
       }
     });
     pit.addEventListener('change', () => { b.midi = +pit.value || 0; refresh(); });
-    len.addEventListener('change', () => {
-      const old = b.len; b.len = +len.value;
-      if (total() > MAX16) { b.len = old; len.value = String(old); flash('16마디를 넘을 수 없어요'); return; }
-      refresh();
-    });
-    el.querySelector('.del').addEventListener('click', () => { score.splice(score.indexOf(b), 1); if (!score.length) score.push({lyr: '', midi: 60, len: 4}); render(); });
+    el.querySelector('.del').addEventListener('click', () => { score.splice(score.indexOf(b), 1); if (!score.length) score.push({lyr: '', midi: 60, len: 8}); render(); });
     return el;
   }
   function render() {                                                     // 칸 전체 다시 그리기
@@ -1496,28 +1547,27 @@ const SP = (() => {
     refresh();
   }
   function addBlock() {
-    const last = score[score.length - 1] || {midi: 60, len: 4};
-    const len = Math.min(last.len, MAX16 - total());
+    const last = score[score.length - 1] || {midi: 60, len: 8};
+    const len = Math.min(last.len, MAX - total());
     if (len <= 0) { flash('16마디가 꽉 찼어요'); return; }
-    const fit = LENS.map(l => l[0]).find(v => v <= len) || 1;
-    score.push({lyr: '', midi: last.midi || 60, len: fit});
+    score.push({lyr: '', midi: last.midi || 60, len});
     render();
   }
   function refresh() {                                                    // 마디 위치·쉼표·음역 표시·사용량, 저장
     let acc = 0;
     [...track.querySelectorAll('.blk')].forEach((el, i) => {
-      const b = score[i], bar = Math.floor(acc / 16) + 1, beat = (acc % 16) / 4 + 1;
-      el.classList.toggle('bar', acc % 16 === 0 && i > 0);
-      el.querySelector('.pos').textContent = acc % 16 === 0 ? bar + '마디' : '';
+      const b = score[i], bar = Math.floor(acc / 32) + 1, beat = (acc % 32) / 8 + 1;
+      el.classList.toggle('bar', acc % 32 === 0 && i > 0);
+      el.querySelector('.pos').textContent = acc % 32 === 0 ? bar + '마디' : '';
       el.classList.toggle('rest', isRest(b));
       el.querySelector('.pit').classList.toggle('out', !!b.midi && (b.midi < GOOD[0] || b.midi > GOOD[1]));
       el.title = bar + '마디 ' + (Number.isInteger(beat) ? beat : beat.toFixed(2)) + '박';
       acc += b.len;
     });
-    const t = total(), bars = t / 16;
+    const t = total(), bars = t / 32;
     meter.innerHTML = '<b>' + (Number.isInteger(bars) ? bars : bars.toFixed(2).replace(/0$/, '')) + '</b> / 16마디';
-    meter.classList.toggle('full', t >= MAX16);
-    const add = track.querySelector('.add'); if (add) add.disabled = t >= MAX16;
+    meter.classList.toggle('full', t >= MAX);
+    const add = track.querySelector('.add'); if (add) add.disabled = t >= MAX;
     perf = null; setCaption(); if (!playing) draw(-0.8);
     save();
     clearTimeout(refresh.t); refresh.t = setTimeout(() => { if (ready && !playing) request().catch(() => {}); }, 500);
@@ -1687,7 +1737,7 @@ const SP = (() => {
     showPhrase(0);
   }
   // 소절: 쉼표에서, 또는 2분음표 이상 긴 음 뒤에서 끊는다 (노래 숨 쉬는 자리)
-  const ends = k => isRest(score[k]) || score[k].len >= 8;
+  const ends = k => isRest(score[k]) || score[k].len >= 16;
   function phraseOf(i) {
     let a = i, b = i;
     while (a > 0 && !ends(a - 1)) a--;
@@ -1829,13 +1879,13 @@ const SP = (() => {
   bpmIn.addEventListener('change', () => { bpmIn.value = bpmVal(); refresh(); });
   document.getElementById('clear').addEventListener('click', () => {
     if (playing || preparing) stop();
-    score = [{lyr: '', midi: 60, len: 4}]; render(); track.querySelector('.lyr').focus();
+    score = [{lyr: '', midi: 60, len: 8}]; render(); track.querySelector('.lyr').focus();
   });
   new ResizeObserver(() => { resize(); if (!playing) draw(-0.8); }).observe(stage);
 
   const s0 = load();
   bpmIn.value = s0.bpm || 90;
-  score = s0.notes.map(([lyr, midi, len]) => ({lyr: lyr || '', midi: +midi || 0, len: +len || 4}));
+  score = s0.notes.map(([lyr, midi, len]) => ({lyr: lyr || '', midi: +midi || 0, len: Math.max(1, Math.min(LMAX, Math.round(+len) || 8))}));
   resize(); render(); draw(-0.8);
   loadAll();
 })();
