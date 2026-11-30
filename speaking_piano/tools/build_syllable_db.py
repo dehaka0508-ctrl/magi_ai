@@ -31,6 +31,14 @@ def synth(text):
     return ss.resample_poly(y.astype(np.float64),320,441)
 def analyze(x):
     f0,t=pw.harvest(x,16000,frame_period=5,f0_floor=70,f0_ceil=500)
+    # harvest가 모음을 무성으로 놓치는 경우(약 1.5%) 복구: 무성 판정인데 크고 1kHz 미만이 60% 이상이면 이웃 음높이로 채움
+    _,_,Z=ss.stft(x,16000,nperseg=512,noverlap=512-80,boundary='even',padded=True)
+    Pz=np.abs(Z)**2; fz=np.fft.rfftfreq(512,1/16000); n=min(Pz.shape[1],len(f0))
+    ez=Pz[:,:n].sum(0); lo=Pz[fz<1000,:n].sum(0)/(ez+1e-20)
+    cand=np.zeros(len(f0),bool); cand[:n]=(f0[:n]==0)&(ez>ez.max()*0.01)&(lo>0.6)
+    if cand.any():
+        if (f0>0).any(): vi=np.where(f0>0)[0]; f0[cand]=np.interp(np.where(cand)[0],vi,f0[vi])
+        else: f0[cand]=200.0
     sp=pw.cheaptrick(x,f0,t,16000); ap=pw.d4c(x,f0,t,16000)
     df=16000/((sp.shape[1]-1)*2)
     kb=KF/df; i0=np.floor(kb).astype(int); fr=kb-i0

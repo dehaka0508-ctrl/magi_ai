@@ -104,6 +104,15 @@ def dtw_boundary(whole, first, second):
 def analyze(x):
     import pyworld as pw
     f0, t = pw.harvest(x, SA, frame_period=5, f0_floor=70, f0_ceil=500)
+    # harvest가 모음을 무성으로 놓친 프레임 복구 (크고, 1kHz 미만 에너지가 60% 이상)
+    from scipy.signal import stft
+    _, _, Z = stft(x, SA, nperseg=512, noverlap=512 - 80, boundary="even", padded=True)
+    Pz = np.abs(Z) ** 2; fz = np.fft.rfftfreq(512, 1 / SA); n = min(Pz.shape[1], len(f0))
+    ez = Pz[:, :n].sum(0); lo = Pz[fz < 1000, :n].sum(0) / (ez + 1e-20)
+    cand = np.zeros(len(f0), bool); cand[:n] = (f0[:n] == 0) & (ez > ez.max() * 0.01) & (lo > 0.6)
+    if cand.any():
+        vi = np.where(f0 > 0)[0]
+        f0[cand] = np.interp(np.where(cand)[0], vi, f0[vi]) if len(vi) else 200.0
     sp = pw.cheaptrick(x, f0, t, SA); ap = pw.d4c(x, f0, t, SA)
     df = SA / ((sp.shape[1] - 1) * 2)
     kb = KF / df; i0 = np.floor(kb).astype(int); fr = kb - i0

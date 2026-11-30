@@ -774,16 +774,38 @@ const SP = (() => {
       let s = 0;
       if (x.P) {
         const f0 = x.f0q;
+        let P = x.P, Nn = x.N;
+        // 안전장치: 배음 성분이 0인데 소음의 대부분이 1kHz 미만이면 모음을 무성으로 잘못 분석한 프레임 →
+        // 소음으로 두면 모든 건반이 한꺼번에 눌리므로 배음 성분으로 되돌린다
+        let ps = 0; for (const v of P) ps += v;
+        if (ps === 0) {
+          let lo = 0, all = 0; Nn.forEach((v, b) => { all += v; if (b < 13) lo += v; });
+          if (all > 0 && lo / all > 0.5) {
+            P = Float64Array.from({length: NK}, (_, k) => { const bp = Math.max(0, Math.min(Nn.length - 1, (k - 1.5) / 4)), b0 = Math.floor(bp), b1 = Math.min(Nn.length - 1, b0 + 1); return Nn[b0] * (1 - (bp - b0)) + Nn[b1] * (bp - b0); });
+            Nn = Nn.map(v => v * 0.05);
+          }
+        } else {
+          // 유성 프레임의 2.5kHz 아래 소음 성분은 배음 성분의 15%까지만 (갈라진 목소리·분석 오차로 생긴
+          // 저음역 소음이 모든 건반을 누르는 것 방지) — 넘치는 만큼은 배음 성분으로 옮긴다
+          P = Float64Array.from(P); Nn = Float64Array.from(Nn);
+          for (let b = 0; b < Nn.length; b++) {
+            const k0 = b * 4, c = Math.min(NK - 1, k0 + 2);
+            if (KF[c] > 2500) break;
+            let pb = 0; for (let k = k0; k < k0 + 4 && k < NK; k++) pb += P[k] / 4;
+            const ex = Nn[b] - 0.15 * pb;
+            if (ex > 0) { Nn[b] -= ex; for (let k = k0; k < k0 + 4 && k < NK; k++) P[k] += ex; }
+          }
+        }
         for (let h = 1; h * f0 < FMAX; h++) {
           const f = h * f0, pos = 69 + 12 * Math.log2(f / 440) - KLO;
           const p0 = Math.max(0, Math.min(NK - 1, Math.floor(pos))), p1 = Math.min(NK - 1, p0 + 1), fr = Math.max(0, Math.min(1, pos - p0));
-          const p = (x.P[p0] * (1 - fr) + x.P[p1] * fr) * f0;
+          const p = (P[p0] * (1 - fr) + P[p1] * fr) * f0;
           if (pos >= 0 && p0 < NK) pw[p0] += p * (1 - fr);
           if (pos >= -1 && p1 < NK && p1 !== p0) pw[p1] += p * fr;
         }
         for (let k = 0; k < NK; k++) {
-          const bp = Math.max(0, Math.min(x.N.length - 1, (k - 1.5) / 4)), b0 = Math.floor(bp), b1 = Math.min(x.N.length - 1, b0 + 1), fr = bp - b0;
-          pw[k] += (x.N[b0] * (1 - fr) + x.N[b1] * fr) * KF[k] * 0.0595 * OPT.nsdb;
+          const bp = Math.max(0, Math.min(Nn.length - 1, (k - 1.5) / 4)), b0 = Math.floor(bp), b1 = Math.min(Nn.length - 1, b0 + 1), fr = bp - b0;
+          pw[k] += (Nn[b0] * (1 - fr) + Nn[b1] * fr) * KF[k] * 0.0595 * OPT.nsdb;
         }
         for (let q = 0; q < 8; q++) pw[NK - 8 + q] += x.fold * foldW[q] * OPT.nsdb;
         for (let k = 0; k < NK; k++) s += pw[k];
