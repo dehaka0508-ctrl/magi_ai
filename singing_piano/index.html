@@ -199,6 +199,7 @@ const SP = (() => {
     realTpl: true,    // 음 고르기(NNLS·DP)에 실제 피아노의 배음 분포·감쇠율 사용
     velBright: true,  // 약하게 친 음은 덜 밝게
     vibrato: true,    // 노래: 0.5초 넘는 음에 비브라토
+    holdVowel: false, // 노래: true면 모음 동안 같은 건반을 누르고만 있기(재타건 없음). false = 계속 다시 쳐서 모음 색을 유지(말소리에 더 가까움)
     singLambda: 0.1,  // 노래: 음표당 벌점(크면 덜 끊어 침)
     steadyW: 0.15,    // 노래: 모음에서 늘일 안정 구간 비율
     hiTaper: 6,       // 실제 피아노: F#6 위 건반을 C8에서 이만큼(dB) 줄임
@@ -1356,12 +1357,12 @@ const SP = (() => {
     const steps = stepsFromDB(frames);
     // 노래용 음 고르기: 느린 감쇠 기준 + 높은 벌점 (긴 모음을 짧게 끊어 치지 않게)
     const keep = {decWin: OPT.decWin, dpLambda: OPT.dpLambda};
-    OPT.decWin = 'late'; OPT.dpLambda = OPT.singLambda;
+    if (OPT.holdVowel) { OPT.decWin = 'late'; OPT.dpLambda = OPT.singLambda; }
     let notes;
     try { notes = notesFromSteps(steps, false, OPT.preDB); } finally { Object.assign(OPT, keep); }
     // 한 음절의 모음이 이어지는 동안 같은 건반은 다시 치지 않고 누르고 있기 (연타 방지)
     const drop = new Set();
-    for (const it of sung) {
+    if (OPT.holdVowel) for (const it of sung) {
       const a = it.t + 0.03, b = it.t + it.dur, held = {};
       for (const n of notes) {
         if (n.t < a - 0.12 || n.t >= b) continue;
