@@ -98,6 +98,7 @@
     <div class="engine" id="engineRow" role="radiogroup" aria-label="글자 입력 음성">
       <span>글자 음성</span>
       <button type="button" class="seg on" data-engine="db" role="radio" aria-checked="true">음절 DB</button>
+      <button type="button" class="seg" data-engine="demi" role="radio" aria-checked="false">반음절</button>
       <button type="button" class="seg" data-engine="rule" role="radio" aria-checked="false">규칙 합성</button>
       <em id="dbState"></em>
     </div>
@@ -140,6 +141,7 @@ const SP = (() => {
     f0db: 190,      // 음절 DB 모드 목소리 높이(Hz)
     nsdb: 1.0,      // 음절 DB 모드 소음 성분 배율
     preDB: 9,       // 음절 DB 모드 고음 강조
+    demiMode: 'hybrid', // 반음절: 'hybrid' = 자음 부분만 반음절 + 모음·받침은 음절 DB, 'full' = 앞반+뒤반 반음절
     lateral: true,  // 받침 ㄹ 뒤 ㄹ을 설측음 [l]로 (빨래, 몰라, 신라→실라)
     engine: 'db',   // 글자 입력 음성: 'db' = 음절 DB(신경망 TTS 음절 3,192개), 'rule' = 규칙 합성
     mode: 'dp',     // 음절 DB·녹음 파일: 'dp' = 세기·길이 최적화, 'grid' = 고정 간격 타건
@@ -655,8 +657,21 @@ const SP = (() => {
     for (let i = 0; i < n; i++) { off[i] = dv.getUint32(idx + i * 6, true); len[i] = dv.getUint16(idx + i * 6 + 4, true); }
     DBK = {nk, nb, fw, u8, data, off, len, lut, nOn};
   }
-  function dbFrames(id) {                    // 음절 → [{P,N,fold}] (선형 파워)
-    const {u8, data, off, len, lut, nk, nb, fw} = DBK, out = [];
+  // 반음절 DB: 'KPU1'. id = CVi(낱말 첫: 첫소리+모음 앞 반) c*21+j | CVm(낱말 안, "아"+음절에서 잘라냄) 399+c*21+j
+  //            | VC(모음 뒤 반+받침) 819+j*8+받침번호. 앞뒤 반음절은 모음 한가운데에서 이어 붙인다.
+  let DBH = null;
+  function loadDemi(buf) {
+    const u8 = new Uint8Array(buf), dv = new DataView(buf);
+    if (String.fromCharCode(u8[0], u8[1], u8[2], u8[3]) !== 'KPU1') throw new Error('bad demi db');
+    const nk = dv.getUint16(4, true), nb = dv.getUint16(6, true), vmin = dv.getFloat32(8, true), n = dv.getUint16(12, true);
+    const idx = 16, data = idx + n * 6, fw = nk + nb + 1;
+    const lut = new Float64Array(256); for (let i = 1; i < 256; i++) lut[i] = Math.pow(10, (vmin + i / 2) / 10);
+    const off = new Uint32Array(n), len = new Uint16Array(n);
+    for (let i = 0; i < n; i++) { off[i] = dv.getUint32(idx + i * 6, true); len[i] = dv.getUint16(idx + i * 6 + 4, true); }
+    DBH = {nk, nb, fw, u8, data, off, len, lut};
+  }
+  function dbFrames(id, D = DBK) {          // 음절/반음절 → [{P,N,fold}] (선형 파워)
+    const {u8, data, off, len, lut, nk, nb, fw} = D, out = [];
     for (let f = 0; f < len[id]; f++) {
       const b = data + off[id] + f * fw;
       const P = new Float64Array(nk), N = new Float64Array(nb);
@@ -675,7 +690,7 @@ const SP = (() => {
         // 받침 ㄹ 뒤 ㄹ은 설측음 [l] 음절(20번째 첫소리)을, 그 밖의 ㄹ은 탄설음 [ɾ] 음절을 쓴다
         let cho = u.cho;
         if (cho === 'r' && !last) cho = 'n';
-        const lat = cho === 'l' && DBK.nOn > 19 && OPT.lateral;
+        const lat = cho === 'l' && OPT.lateral && (OPT.engine === 'demi' ? !!DBH : !!(DBK && DBK.nOn > 19));
         const ci = lat ? 19 : CHO.indexOf(cho === 'l' ? 'r' : cho), co = CODA_IDX[u.coda || ''];
         out.push({t:'syl', id: (ci * 21 + u.ji) * 8 + co, coda: co > 0, ci: u.ci, w: word, ph: phrase});
         last = true;
@@ -700,7 +715,13 @@ const SP = (() => {
     for (let it = 0; it < 50; it++) { const c = (lo + hi) / 2, s = rate(c).reduce((a, b) => a + b, 0); if (s > n1) hi = c; else lo = c; }
     const r = rate((lo + hi) / 2), cum = [0]; for (const x of r) cum.push(cum[cum.length - 1] + x);
     const out = []; let t = 0;
-    for (let j = 0; j < n1; j++) { while (t < n0 - 1 && cum[t + 1] <= j + 0.5) t++; out.push(fr[t]); }
+    const mix = (a, b, w) => w <= 0 ? a : {P: a.P.map((v, k) => v * (1 - w) + b.P[k] * w), N: a.N.map((v, k) => v * (1 - w) + b.N[k] * w), fold: a.fold * (1 - w) + b.fold * w};
+    for (let j = 0; j < n1; j++) {
+      while (t < n0 - 1 && cum[t + 1] <= j + 0.5) t++;
+      // 늘인 구간은 같은 프레임 반복 대신 이웃 프레임과 섞어 계단 없이
+      const w = r[t] > 1.01 && t < n0 - 1 ? Math.min(1, (j + 0.5 - cum[t]) / r[t]) : 0;
+      out.push(mix(fr[t], fr[Math.min(n0 - 1, t + 1)], w));
+    }
     return out;
   }
   // 문장 조립: 10ms 프레임열 (음절 사이 20ms 교차)
@@ -716,6 +737,19 @@ const SP = (() => {
     let b = fr.length - 1; while (b > a + 2 && en[b] < pk * 0.03) b--;         // -15dB 미만 끝 페이드
     return fr.slice(a, b + 1);
   }
+  // 모음 한가운데에서 앞 반(CV)과 뒤 반(VC)을 20ms 겹쳐 잇기
+  // 두 반음절은 서로 다른 낭독에서 왔기 때문에 같은 모음이라도 음색이 다르다(실측 평균 3.4dB, 다른 모음끼리 3.7dB).
+  // 이음 지점의 건반별 차이를 양쪽에 절반씩, 이음 지점에서 멀어질수록 줄여 가며 보정해 음색이 이어지게 한다.
+  function joinVowel(cv, vc) {
+    if (!cv.length || !vc.length) return cv.concat(vc);
+    const a = cv[cv.length - 1], b = vc[0], L = 6;
+    const lr = (x, y) => (x > 0 && y > 0) ? Math.max(-1.5, Math.min(1.5, Math.log10(x / y))) : 0;   // ±15dB
+    const gP = a.P.map((v, k) => lr(v, b.P[k])), gN = a.N.map((v, k) => lr(v, b.N[k])), gF = lr(a.fold, b.fold);
+    const fix = (f, w) => ({P: f.P.map((v, k) => v * Math.pow(10, gP[k] * w)), N: f.N.map((v, k) => v * Math.pow(10, gN[k] * w)), fold: f.fold * Math.pow(10, gF * w)});
+    const out = cv.map((f, i) => { const d = cv.length - 1 - i; return d < L ? fix(f, -0.5 * (1 - d / L)) : f; });
+    vc.forEach((f, i) => out.push(i < L ? fix(f, 0.5 * (1 - i / L)) : f));
+    return out;
+  }
   function assembleDB(sy) {
     const frames = [];
     const onsetOf = o => Math.floor(Math.floor(o.id / 8) / 21);
@@ -727,11 +761,33 @@ const SP = (() => {
         return;
       }
       const prev = frames.length ? frames[frames.length - 1] : null;
-      const XF = xfOf(o, !!(prev && prev.P));
+      const demi = OPT.engine === 'demi' && DBH;
+      let raw, XF;
+      if (demi) {
+        // 반음절: 앞에 소리가 이어지면 낱말 안 첫소리(CVm), 쉼 뒤면 낱말 첫 첫소리(CVi) + 모음 뒤 반·받침(VC)
+        const c = onsetOf(o), j = Math.floor(o.id / 8) % 21, ki = o.id % 8, medial = !!(prev && prev.P);
+        const body = DBK ? trimSyl(dbFrames(o.id), c) : null;
+        const cvm = medial && c !== 11 ? dbFrames(399 + c * 21 + j, DBH) : [];
+        if (OPT.demiMode === 'hybrid' && body && cvm.length) {
+          // 혼합: 낱말 안 첫소리의 자음 부분(막힘·터짐·전이 시작)만 반음절에서, 모음·받침은 음절 DB에서
+          const en = cvm.map(fE), pk = Math.max(...en);
+          let r = en.findIndex(v => v > pk * 0.25); if (r < 1) r = 1;          // 모음이 -6dB까지 올라온 지점
+          const be = body.map(fE), bpk = Math.max(...be);
+          let q = be.findIndex(v => v > bpk * 0.25); if (q < 0) q = 0;
+          raw = joinVowel(cvm.slice(0, r + 1), body.slice(q + 1));
+        } else if (OPT.demiMode === 'hybrid' && body) {
+          raw = body;
+        } else {
+          let cv = cvm.length ? cvm : dbFrames((c === 19 ? 5 : c) * 21 + j, DBH);
+          if (!cv.length) cv = dbFrames((c === 19 ? 5 : c) * 21 + j, DBH);
+          raw = joinVowel(cv, dbFrames(819 + j * 8 + ki, DBH));
+        }
+        XF = medial ? 1 : 0;
+      } else { raw = trimSyl(dbFrames(o.id), onsetOf(o)); XF = xfOf(o, !!(prev && prev.P)); }
       let d = (o.coda ? 0.25 : 0.21) * OPT.rate;
       const nx = sy[i + 1];
       if (!nx || (nx.t === 'pause' && nx.end)) d *= 1.5; else if (nx.t === 'pause') d *= 1.12;
-      const src = warp(trimSyl(dbFrames(o.id), onsetOf(o)), Math.round(d / 0.01) + XF).map(f => Object.assign({ci:o.ci, w:o.w, ph:o.ph, q:o.q}, f));
+      const src = warp(raw, Math.round(d / 0.01) + XF).map(f => Object.assign({ci:o.ci, w:o.w, ph:o.ph, q:o.q}, f));
       if (XF && src.length > XF) {      // 앞 음절 끝과 교차
         for (let k = 0; k < XF; k++) {
           const a = frames[frames.length - XF + k], b = src[k], w = (k + 1) / (XF + 1);
@@ -740,7 +796,7 @@ const SP = (() => {
         }
         src.splice(0, XF);
         // 탄설음 ㄹ[ɾ]: 혀끝이 잇몸을 '톡' 치는 순간의 짧은 소리 약화(약 20ms, -9dB)
-        if (onsetOf(o) === 5) {
+        if (onsetOf(o) === 5 && !demi) {      // 반음절은 낱말 안 탄설음을 실제 소리로 가지고 있음
           const j = frames.length - 1, g = [0.35, 0.6];
           [j, j + 1].forEach((q, n) => { const f = q <= j ? frames[q] : src[0]; if (!f) return;
             const nf = Object.assign({}, f, {P: f.P.map(v => v * g[n]), N: f.N.map(v => v * g[n]), fold: f.fold * g[n]});
@@ -918,7 +974,7 @@ const SP = (() => {
   }
 
   function perform(text) {
-    if (DBK && OPT.engine === 'db') {
+    if ((DBK && OPT.engine === 'db') || (DBH && OPT.engine === 'demi')) {
       const sy = toSyllables(text);
       if (!sy.some(o => o.t === 'syl')) return {notes:[], dur:0, ci:[], fps:100, render: () => new Float32Array(1)};
       const frames = assembleDB(sy), steps = stepsFromDB(frames), dur = steps.length * 0.01;
@@ -955,7 +1011,7 @@ const SP = (() => {
     return {notes, dur, ci, fps:OPT.fps, render: () => render(notes, dur)};
   }
 
-  return {perform, performAudio, loadDB, hasDB: () => !!DBK, KLO, KHI, SR, OPT, toPhonemes, toSegments, tracks, toSyllables};
+  return {perform, performAudio, loadDB, loadDemi, hasDemi: () => !!DBH, hasDB: () => !!DBK, KLO, KHI, SR, OPT, toPhonemes, toSegments, tracks, toSyllables};
 })();
 // CORE-END ==================================================================
 
@@ -1132,22 +1188,30 @@ const SP = (() => {
     if (!voice) { prepare(); perf.text = input.value; draw(-0.8); }
   }
   segs.forEach(b => b.addEventListener('click', () => { if (!b.disabled) setEngine(b.dataset.engine); }));
+  // DB 파일: gzip → base64 텍스트로 배포 (아티팩트는 텍스트·이미지 등만 제공하므로)
+  async function fetchDB(name) {
+    const res = await fetch(name);
+    if (!res.ok) throw new Error('unavailable');
+    const bin = atob((await res.text()).trim());
+    const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    if (u8[0] === 0x1f && u8[1] === 0x8b) {          // gzip이면 풀기 (서버가 이미 풀어 준 경우는 그대로)
+      if (!('DecompressionStream' in window)) throw new Error('no gzip');
+      return await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    }
+    return u8.buffer;
+  }
+  async function loadDemiDB() {
+    const b = segs.find(x => x.dataset.engine === 'demi');
+    b.disabled = true;
+    try { SP.loadDemi(await fetchDB('korean_demisyllables.b64.txt')); b.disabled = false; if (SP.OPT.engine === 'demi') setEngine('demi'); }
+    catch (e) { b.title = '반음절 DB를 불러오지 못했어요'; }
+  }
   async function loadSyllableDB() {
     const dbBtn = segs[0];
     dbBtn.disabled = true; dbState.textContent = '음절 DB 불러오는 중…';
+    loadDemiDB();
     try {
-      // 음절 DB: gzip → base64 텍스트로 배포 (아티팩트는 텍스트·이미지 등만 제공하므로)
-      const res = await fetch('korean_syllables.b64.txt');
-      if (!res.ok) throw new Error('unavailable');
-      const bin = atob((await res.text()).trim());
-      const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-      let buf = u8.buffer;
-      const h = u8;
-      if (h[0] === 0x1f && h[1] === 0x8b) {          // gzip이면 풀기 (서버가 이미 풀어 준 경우는 그대로)
-        if (!('DecompressionStream' in window)) throw new Error('no gzip');
-        buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-      }
-      SP.loadDB(buf);
+      SP.loadDB(await fetchDB('korean_syllables.b64.txt'));
       dbBtn.disabled = false; dbState.textContent = '3,360 음절';
       if (SP.OPT.engine === 'db') setEngine('db');
     } catch (e) {

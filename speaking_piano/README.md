@@ -110,7 +110,7 @@ python speaking_piano.py "안녕" --soundfont piano.sf2 -o hi   # 실제 피아�
 pip install numpy scipy pyworld edge-tts gTTS     # + ffmpeg
 cd speaking_piano/tools
 python build_db_tts.py --tts edge --limit 50      # 시험 (약 1분)
-python build_db_tts.py --tts edge                 # 전체 3,360음절 → ../korean_syllables.b64.txt
+python build_db_tts.py --tts edge --demi          # 전체 3,360음절 + 반음절 987개 → ../korean_*.b64.txt
 ```
 | 백엔드 | 명령 | 비고 |
 |---|---|---|
@@ -122,3 +122,18 @@ python build_db_tts.py --tts edge                 # 전체 3,360음절 → ../ko
 
 중간 음성은 `tts_cache/`에 저장되어 중단 후 다시 실행하면 이어서 진행. 결과 확인:
 `cd speaking_piano && python -m http.server 8000` 후 브라우저에서 `http://localhost:8000` (파일을 바로 열면 DB를 못 불러옴).
+
+## 볼륨 튐 수정 (모든 건반이 한꺼번에 눌리던 문제)
+- 원인 1: WORLD 음높이 추적이 모음을 무성으로 놓침(52/3,360음절, 그·이·우·으·노…) → 모음이 광대역 소음 → 모든 건반.
+  DB 생성 시 "무성인데 크고 1kHz 미만이 60% 이상"인 프레임은 이웃 음높이로 채워 재분석.
+- 원인 2: 갈라진 목소리(creak)에서 유성 프레임의 저음역이 절반쯤 소음으로 분석됨.
+  유성 프레임의 2.5kHz 아래 소음은 배음의 15%까지만, 넘치는 만큼은 배음으로.
+- 결과(10문장): 최대 동시 타건 53 → 25, 볼륨 최고/중앙 차 최대 20.3dB → 14dB.
+
+## 반음절 (웹 "반음절" 버튼)
+- 단위: 첫소리+모음 앞 반(낱말 첫: 단독 읽기 / 낱말 안: "아"+음절을 DTW로 잘라냄) 819개 + 모음 뒤 반+받침 168개.
+  자르는 위치는 음향으로 결정(TTS 내부 음소 길이는 실제 소리와 최대 0.1초 어긋나 쓸 수 없었음).
+- 측정(자연 낭독과의 스펙트럼 거리, 낮을수록 자연스러움; 같은 문장 두 번 낭독끼리 1.1):
+  음절 DB 3.2 / 반음절(앞반+뒤반) 3.6 / **혼합(자음 부분만 반음절 + 모음·받침은 음절 DB) 3.2**
+- 앞반+뒤반이 나쁜 이유: 이 TTS는 같은 모음을 낭독마다 다르게 냄(같은 모음 이음새 차이 3.4dB ≈ 다른 모음끼리 3.7dB).
+  웹은 혼합 방식을 사용. 음색이 일정한 좋은 TTS로 `--demi` DB를 만들면 효과가 커질 것으로 예상.

@@ -140,6 +140,74 @@ def job(args, key):
     return analyze(x)
 
 
+# ------------------------------------------------------------------ 반음절 (--demi)
+def _energy(P, Nb, fold): return P.sum(1) * 200 + Nb.sum(1) * 400 + fold
+
+
+def _span(e):
+    idx = np.where(e > e.max() * 1e-3)[0]; return idx[0], idx[-1] + 1
+
+
+def _vowel_mid(P, e, a, b):
+    """[a,b)에서 유성이고 최대 -10dB 이내인 가장 긴 구간의 가운데"""
+    if b - a < 2: return a
+    ok = (P[a:b].sum(1) > 0) & (e[a:b] > e[a:b].max() * 0.1)
+    best, i = (0, a, a), 0
+    while i < len(ok):
+        if ok[i]:
+            j = i
+            while j < len(ok) and ok[j]: j += 1
+            if j - i > best[0]: best = (j - i, a + i, a + j)
+            i = j
+        else: i += 1
+    return (best[1] + best[2]) // 2 if best[0] else (a + b) // 2
+
+
+def demi_job(args, key):
+    """CVi: 첫소리+모음 앞 반(단독) / CVm: 낱말 안 첫소리("아"+음절에서 DTW로 잘라냄) / VC: 모음 뒤 반+받침"""
+    kind, c, j, k = key
+    if kind == "CVi":
+        P, Nb, f = analyze(trim(load(make_audio(args, syl(c, j, 0), syl(c, j, 0))))); e = _energy(P, Nb, f)
+        a, b = _span(e); m = _vowel_mid(P, e, a, b); return P[a:m + 1], Nb[a:m + 1], f[a:m + 1]
+    if kind == "VC":
+        t = syl(11, j, k); P, Nb, f = analyze(trim(load(make_audio(args, t, t)))); e = _energy(P, Nb, f)
+        a, b = _span(e); m = _vowel_mid(P, e, a, b); return P[m:b], Nb[m:b], f[m:b]
+    if c == 11: return None                            # ㅇ 첫소리는 앞 모음과 합쳐짐 → 단독형 사용
+    first = "알" if c == 19 else "아"; cv = syl(RIEUL if c == 19 else c, j, 0)
+    w = trim(load(make_audio(args, first + cv, first + cv)))
+    a0 = trim(load(make_audio(args, first, first))); b0 = trim(load(make_audio(args, cv, cv)))
+    bd = int(np.clip(dtw_boundary(w, a0, b0), 0.25 * len(w), 0.75 * len(w)))
+    P, Nb, f = analyze(w); e = _energy(P, Nb, f); _, fb = _span(e); c0 = bd // 160
+    eP = P.sum(1); lo, hi = max(1, c0 - 6), min(fb - 2, c0 + 7)
+    if hi <= lo: return None
+    mn = lo + int(np.argmin(eP[lo:hi])); fa = max(0, mn - 2)
+    if fb - fa < 4: return None
+    m = _vowel_mid(P, e, mn, fb); return P[fa:m + 1], Nb[fa:m + 1], f[fa:m + 1]
+
+
+DEMI_KEYS = ([("CVi", c, j, 0) for c in range(19) for j in range(21)] + [("CVm", c, j, 0) for c in range(20) for j in range(21)]
+             + [("VC", 0, j, k) for j in range(21) for k in CODAS])
+
+
+def pack_demi(recs, out):
+    """'KPU1' 형식. 모음 가운데(이음 지점) 세기를 1로 맞춤"""
+    norm = []
+    for (kind, *_), r in zip(DEMI_KEYS, recs):
+        if r is None or len(r[0]) == 0: norm.append(None); continue
+        P, Nb, f = r; e = _energy(P, Nb, f); ref = e[:2].mean() if kind == "VC" else e[-2:].mean()
+        norm.append((P / ref, Nb / ref, f / ref))
+    vals = np.concatenate([10 * np.log10(a[a > 0]) for r in norm if r for a in r])
+    vmax = np.percentile(vals, 99.99); vmin = vmax - 127
+    enc = lambda a: np.where(a > 0, np.clip(np.round((10 * np.log10(np.maximum(a, 1e-300)) - vmin) * 2), 1, 255), 0).astype(np.uint8)
+    head = b"KPU1" + struct.pack("<HHfHH", 76, 19, vmin, len(norm), 0); index, data, off = b"", [], 0
+    for r in norm:
+        if r is None: index += struct.pack("<IH", off, 0); continue
+        fr = np.concatenate([enc(r[0]), enc(r[1]), enc(r[2][:, None])], 1)
+        index += struct.pack("<IH", off, len(fr)); data.append(fr.tobytes()); off += fr.size
+    with open(out, "w") as fh:
+        fh.write(base64.b64encode(gzip.compress(head + index + b"".join(data), 9)).decode())
+
+
 def pack(recs, out):
     vals = []
     norm = []
@@ -174,8 +242,10 @@ def main():
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "korean_syllables.b64.txt"))
     ap.add_argument("--jobs", type=int, default=4, help="동시 작업 수 (온라인 TTS는 4 이하 권장)")
     ap.add_argument("--limit", type=int, help="시험용: 앞의 N개만")
+    ap.add_argument("--demi", action="store_true", help="반음절 DB(korean_demisyllables.b64.txt)도 만들기 (TTS 약 400회 추가)")
     args = ap.parse_args()
     os.makedirs(args.work, exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
 
     keys = [(c, j, k) for c in range(20) for j in range(21) for k in CODAS]
     todo = keys[:args.limit] if args.limit else keys
@@ -191,6 +261,12 @@ def main():
         print("시험 실행 완료 (--limit 없이 실행하면 DB 파일을 만듭니다)"); return
     size = pack([recs[k] for k in keys], args.out)
     print(f"완료: {args.out}  ({len(keys)}음절, 원본 {size / 1e6:.1f}MB)")
+    if args.demi:
+        with ThreadPoolExecutor(args.jobs) as ex:
+            drecs = list(ex.map(lambda k: demi_job(args, k), DEMI_KEYS))
+        out = os.path.join(os.path.dirname(args.out), "korean_demisyllables.b64.txt")
+        pack_demi(drecs, out)
+        print(f"완료: {out}  (반음절 {len(DEMI_KEYS)}개, 단독형 대체 {sum(r is None for r in drecs)}개)")
 
 
 if __name__ == "__main__":
