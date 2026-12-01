@@ -79,6 +79,23 @@
   #play.wait svg { animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { #play.wait svg { animation: none; } }
+  .dl-btn {
+    flex: none; width: 46px; height: 46px; border-radius: 10px; cursor: pointer; padding: 0;
+    display: inline-grid; place-items: center;
+    background: var(--stage); color: var(--lo); border: 1px solid var(--line);
+  }
+  .dl-btn:hover:not(:disabled) { border-color: var(--lo); }
+  .dl-btn:focus-visible { outline: 2px solid var(--lo); outline-offset: 1px; }
+  .dl-btn:disabled { opacity: .45; cursor: default; }
+  .dl-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .dl-btn.wait svg { animation: spin 1s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { .dl-btn.wait svg { animation: none; } }
+  .toast {
+    position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 5; pointer-events: none;
+    padding: 6px 12px; border-radius: 999px; font-size: 13px; white-space: nowrap;
+    background: var(--stage); color: var(--ink); border: 1px solid var(--line); opacity: 0; transition: opacity .2s;
+  }
+  .toast.show { opacity: 1; }
   .voice-btn {
     flex: none; width: 46px; height: 46px; border-radius: 10px; cursor: pointer;
     display: inline-grid; place-items: center;
@@ -105,6 +122,7 @@
   <div class="stage" id="stage">
     <canvas id="view"></canvas>
     <div class="caption" id="caption"></div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <div class="credit" id="credit"><a href="https://github.com/nbrosowsky/tonejs-instruments" target="_blank" rel="noopener">PIANO SAMPLES · TONEJS-INSTRUMENTS · CC BY 3.0</a></div>
   </div>
   <form class="controls" id="form" autocomplete="off">
@@ -118,6 +136,7 @@
         <textarea id="text" rows="1" maxlength="300" aria-label="피아노가 말할 문장 (최대 300자)">안녕하세요. 저는 말하는 피아노입니다.</textarea>
         <span class="count" id="count" aria-hidden="true"></span>
       </div>
+      <button type="button" id="dl" class="dl-btn" disabled title="MP3로 내보내기" aria-label="MP3로 내보내기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button>
       <button id="play" type="submit" disabled><svg viewBox="0 0 14 14"><path d="M2 1l11 6-11 6z"/></svg><span>불러오는 중</span></button>
     </div>
   </form>
@@ -1411,7 +1430,7 @@ const SP = (() => {
     else setOpt({engine: 'rule'});                                   // 음절 DB를 못 불러오면 규칙 합성 음성
     if (pn.status === 'fulfilled') { samples = pn.value; if (worker) worker.postMessage({type: 'samples', samples}); }
     else credit.hidden = true;                                        // 음원을 못 불러오면 합성 피아노
-    ready = true; setBtn('play');
+    ready = true; setBtn('play'); dlBtn.disabled = false;
     request().catch(() => {});
   }
 
@@ -1647,6 +1666,79 @@ const SP = (() => {
     requestAnimationFrame(loop);
   }
   function loop() { if (!playing) return; draw(actx.currentTime - startAt); requestAnimationFrame(loop); }
+
+  const toastEl = document.getElementById('toast');
+  function toast(t) { toastEl.textContent = t; toastEl.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => toastEl.classList.remove('show'), 2500); }
+  // ======================= MP3 내보내기 =======================
+  // 연주에 쓰는 소리(r.audio, 44.1kHz 모노)를 그대로 LAME(lamejs, LGPL)로 128kbps MP3로 만든다. 인코더는 처음 누를 때만 불러옴.
+  const dlBtn = document.getElementById('dl');
+  let lameP = null, dlBusy = false;
+  const loadLame = () => lameP || (lameP = new Promise((ok, no) => {
+    const s = document.createElement('script'); s.src = 'lame.min.js';
+    s.onload = () => window.lamejs ? ok(window.lamejs) : no(new Error('lame'));
+    s.onerror = () => { lameP = null; s.remove(); no(new Error('lame')); };
+    document.head.appendChild(s);
+  }));
+  const dlCapP = (window.claude && typeof window.claude.use === 'function') ? Promise.resolve(window.claude.use('downloads')).catch(() => null) : Promise.resolve(null);
+  function encodeMp3(lame, x) {
+    const enc = new lame.Mp3Encoder(1, SR, 128), out = [], B = 1152;
+    const push = m => { if (m.length) out.push(new Uint8Array(m.buffer.slice(m.byteOffset, m.byteOffset + m.byteLength))); };
+    for (let i = 0; i < x.length; i += B) {
+      const n = Math.min(B, x.length - i), b = new Int16Array(n);
+      for (let k = 0; k < n; k++) { const v = Math.max(-1, Math.min(1, x[i + k])); b[k] = v < 0 ? v * 32768 : v * 32767; }
+      push(enc.encodeBuffer(b));
+    }
+    push(enc.flush());
+    return new Blob(out, {type: 'audio/mpeg'});
+  }
+  // 저장 창이 .mp3를 받지 않는 곳에서는 MP3 하나를 압축 없이 zip에 담아 저장
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  function zipOne(name, data) {
+    const nm = new TextEncoder().encode(name), d = new Date();
+    let c = 0xFFFFFFFF; for (let i = 0; i < data.length; i++) c = CRC[(c ^ data[i]) & 255] ^ (c >>> 8); c = (c ^ 0xFFFFFFFF) >>> 0;
+    const tm = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), dt = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+    const head = (sig, central) => {
+      const h = new DataView(new ArrayBuffer((central ? 46 : 30) + nm.length)); let o = 0;
+      const u32 = v => { h.setUint32(o, v, true); o += 4; }, u16 = v => { h.setUint16(o, v, true); o += 2; };
+      u32(sig); if (central) u16(20); u16(20); u16(0x0800); u16(0); u16(tm); u16(dt); u32(c); u32(data.length); u32(data.length); u16(nm.length); u16(0);
+      if (central) { u16(0); u16(0); u16(0); u32(0); u32(0); }
+      new Uint8Array(h.buffer).set(nm, o); return new Uint8Array(h.buffer);
+    };
+    const lh = head(0x04034b50, false), ch = head(0x02014b50, true), end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, 1, true); end.setUint16(10, 1, true);
+    end.setUint32(12, ch.length, true); end.setUint32(16, lh.length + data.length, true);
+    return new Blob([lh, data, ch, end.buffer], {type: 'application/zip'});
+  }
+  async function saveMp3(blob, name) {
+    const d = await dlCapP;
+    if (d) {
+      try { await d.save({filename: name + '.mp3', data: blob}); return 'mp3'; }
+      catch (e) {
+        if (!e || (e.code !== 'rejected_extension' && e.code !== 'extension_not_enabled')) throw e;
+        await d.save({filename: name + '.zip', data: zipOne(name + '.mp3', new Uint8Array(await blob.arrayBuffer()))}); return 'zip';
+      }
+    }
+    const a = document.createElement('a'), url = URL.createObjectURL(blob);
+    a.href = url; a.download = name + '.mp3'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000); return 'mp3';
+  }
+  const fileSafe = s => s.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 24).replace(/^[_.]+|[_.]+$/g, '');
+  dlBtn.addEventListener('click', async () => {
+    if (!ready || dlBusy) return;
+    
+    dlBusy = true; dlBtn.classList.add('wait'); dlBtn.setAttribute('aria-busy', 'true');
+    try {
+      const lp = loadLame();
+      let r = await request(); while (r.key !== currentKey()) r = await request();
+      if (!r.audio || !r.audio.length || (r.notes && !r.notes.length)) { toast('내보낼 소리가 없어요'); return; }
+      const lame = await lp;
+      await new Promise(res => setTimeout(res, 30));                          // 도는 표시가 먼저 보이게
+      const how = await saveMp3(encodeMp3(lame, r.audio), '말하는피아노_' + (fileSafe(captionText()) || '소리'));
+      toast(how === 'zip' ? 'MP3를 zip에 담아 저장했어요' : 'MP3로 저장했어요');
+    } catch (e) {
+      toast(e && e.code === 'declined' ? '저장을 취소했어요' : e && e.code === 'rate_limited' ? '잠시 뒤 다시 눌러 주세요' : 'MP3로 저장하지 못했어요');
+    } finally { dlBusy = false; dlBtn.classList.remove('wait'); dlBtn.removeAttribute('aria-busy'); }
+  });
 
   // ======================= 녹음 파일 =======================
   async function loadVoice(file) {
