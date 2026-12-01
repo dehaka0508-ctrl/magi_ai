@@ -933,12 +933,27 @@ const SP = (() => {
   const SON_ON = new Set([2, 5, 6, 11, 19]);
   // 따로 읽힌 음절의 앞뒤 약한 구간(시작 전 무음, 끝 페이드)을 잘라 음절 사이 틈을 없앤다
   function trimSyl(fr, onset) {
-    const en = fr.map(fE); let pk = 0; for (const v of en) pk = Math.max(pk, v);
+    let en = fr.map(fE), pk = 0, pi = 0;
+    en.forEach((v, i) => { if (v > pk) { pk = v; pi = i; } });
+    // TTS 낭독 잡티 정리 (DB 3,360개 중 101개가 해당)
+    // ① 가장 큰 소리 뒤에서 끊겼다가(-30dB) 다시 나는 소리 = 터뜨린 받침(걷→거드) 등 → 끊긴 곳에서 자름 (한국어 받침은 터뜨리지 않음)
+    let cut = fr.length;
+    for (let i = pi + 1; i < fr.length; i++) if (en[i] < pk * 0.001) { if (en.slice(i).some(v => v > pk * 0.01)) cut = i; break; }
+    // ② 모음·공명음으로 시작하는 음절에서 본 소리 앞에 끊겨 있는 조각은 버림 (이 → 이|에 로 들리던 원인)
+    let start = 0;
+    if (onset === 11 || SON_ON.has(onset)) for (let i = pi - 1; i >= 0; i--) if (en[i] < pk * 0.001) { start = i + 1; break; }
+    if (start || cut < fr.length) { fr = fr.slice(start, cut); en = en.slice(start, cut); }
     const lead = onset === 5 ? 0.03 : 0.001;                                   // 탄설음은 -15dB, 그 밖은 -30dB 미만 앞부분
     let a = 0; while (a < fr.length - 2 && en[a] < pk * lead) a++;
     if (STOP_ON.has(onset)) a = Math.max(0, a - 2);                            // 파열음은 막힘 20ms 남김
     let b = fr.length - 1; while (b > a + 2 && en[b] < pk * 0.03) b--;         // -15dB 미만 끝 페이드
-    return fr.slice(a, b + 1);
+    const out = fr.slice(a, b + 1);
+    // ③ 가장 큰 소리에서 갑자기 끝나면 마지막 3프레임을 줄여 자연스럽게 닫음
+    if (out.length > 4 && en[b] > pk * 0.25) {
+      [0.12, 0.3, 0.55].forEach((g, k) => { const i = out.length - 1 - k, f = out[i];
+        out[i] = Object.assign({}, f, {P: f.P.map(v => v * g), N: f.N.map(v => v * g), fold: f.fold * g}); });
+    }
+    return out;
   }
   // 모음 한가운데에서 앞 반(CV)과 뒤 반(VC)을 20ms 겹쳐 잇기
   // 두 반음절은 서로 다른 낭독에서 왔기 때문에 같은 모음이라도 음색이 다르다(실측 평균 3.4dB, 다른 모음끼리 3.7dB).
