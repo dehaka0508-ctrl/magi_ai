@@ -16,7 +16,7 @@ header{display:flex;align-items:baseline;gap:4px 16px;flex-wrap:wrap;padding:12p
 h1{margin:0;font:800 clamp(24px,4.4vw,38px)/1.1 "Nanum Myeongjo",serif}
 header p{margin:0;font-size:14px}
 main{position:relative;background:var(--paper);display:grid;grid-template-columns:auto minmax(0,1fr)}
-#names{display:grid;grid-template-rows:repeat(14,minmax(0,1fr));width:clamp(92px,15vw,148px);padding:8px 0 34px 10px}
+#names{display:grid;grid-template-rows:repeat(14,minmax(0,1fr));width:clamp(92px,15vw,148px);padding:8px 0 54px 10px}
 #names button{position:relative;border:0;background:none;color:var(--ink);font:700 clamp(12.5px,1.7vw,16px)/1 "Nanum Myeongjo",serif;text-align:right;padding:0 10px 0 6px;cursor:pointer;overflow:hidden;white-space:nowrap}
 #names button i{position:absolute;inset:3px 0 3px 0;background:var(--glow);transform:scaleX(0);transform-origin:right;z-index:0}
 #names button span{position:relative}
@@ -38,8 +38,8 @@ form button:disabled{opacity:.55;cursor:default}
 #dl svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #play svg{width:14px;height:14px;fill:currentColor}
 .wait svg{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}
-footer{grid-column:1/-1;position:absolute;right:10px;bottom:4px;font-size:13px;color:var(--soft)}footer a{color:inherit}
-@media(max-width:560px){header p{display:none}#play{min-width:88px;padding:0 12px}form{gap:8px;padding:10px 12px 12px}#names{padding-left:4px;width:88px}footer{font-size:13px;right:6px}}
+footer{grid-column:1/-1;position:absolute;right:10px;bottom:3px;white-space:nowrap;font-size:13px;color:var(--soft)}footer a{color:inherit}
+@media(max-width:560px){header p{display:none}#play{min-width:88px;padding:0 12px}form{gap:8px;padding:10px 12px 12px}#names{padding-left:2px;width:98px}#names button{padding:0 8px 0 2px}footer{font-size:13px;right:6px}}
 @media(prefers-reduced-motion:reduce){.wait svg{animation:none}#toast{transition:none}}
 </style>
 </head>
@@ -48,7 +48,7 @@ footer{grid-column:1/-1;position:absolute;right:10px;bottom:4px;font-size:13px;c
 <main>
   <div id="names" role="group" aria-label="악기 켜고 끄기"></div>
   <div id="stage"><canvas id="score" role="img" aria-label="지금 연주하는 총보: 위에서부터 목관, 금관, 하프와 피아노, 현악기"></canvas><div id="toast" role="status"></div></div>
-  <footer>음원 <a href="https://github.com/sgossner/VSCO-2-CE" target="_blank" rel="noopener">VSCO 2 CE</a> · <a href="https://github.com/nbrosowsky/tonejs-instruments" target="_blank" rel="noopener">tonejs-instruments</a></footer>
+  <footer>음원 <a href="https://github.com/sgossner/VSCO-2-CE" target="_blank" rel="noopener">VSCO 2 CE</a> · 피아노 <a href="https://github.com/nbrosowsky/tonejs-instruments" target="_blank" rel="noopener">tonejs-instruments</a> (CC BY 3.0)</footer>
 </main>
 <form id="form" autocomplete="off">
   <div class="text"><textarea id="text" maxlength="300" aria-label="오케스트라가 말할 문장 (최대 300자)">안녕하세요. 저는 말하는 오케스트라입니다.</textarea><span id="count" aria-hidden="true"></span></div>

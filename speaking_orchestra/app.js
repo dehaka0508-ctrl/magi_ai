@@ -46,7 +46,7 @@
     const u = new Uint8Array(n); let o = 0; for (const p of parts) { u.set(p, o); o += p.length; } return u;
   }
   async function loadAll() {
-    const TOTAL = __TOTAL__; let got = 0; const on = n => { got += n; setBtn('load', Math.min(99, Math.round(100 * got / TOTAL)) + '%'); };
+    const TOTAL = 16332395; let got = 0; const on = n => { got += n; setBtn('load', Math.min(99, Math.round(100 * got / TOTAL)) + '%'); };
     setBtn('load', '0%');
     try {
       const meta = await (await fetch('inst/instruments.json')).json(), ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, SR, SR), pcm = {};
@@ -63,7 +63,7 @@
 
   // ======================= 총보 =======================
   let W = 0, H = 0, C = {};
-  const FAM = [[0, 4], [4, 8], [8, 10], [10, 14]], PADT = 8, PADB = 34;
+  const FAM = [[0, 4], [4, 8], [8, 10], [10, 14]], PADT = 8, PADB = 54;
   const colors = () => { const p = document.createElement('i'); stage.append(p); for (const k of ['paper', 'ink', 'soft', 'line', 'hit', 'field']) { p.style.color = `var(--${k})`; C[k] = getComputedStyle(p).color; } p.remove(); };
   function resize() { const d = Math.min(3, devicePixelRatio || 1); W = stage.clientWidth; H = stage.clientHeight; canvas.width = W * d; canvas.height = H * d; g.setTransform(d, 0, 0, d, 0, 0); colors(); }
   const levels = new Float32Array(INST.length);
@@ -75,6 +75,7 @@
     g.strokeStyle = C.ink; for (const [a, b] of FAM) { const y0 = PADT + rh * (a + 0.5) - 2 * gap, y1 = PADT + rh * (b - 0.5) + 2 * gap; g.lineWidth = 4; g.beginPath(); g.moveTo(3, y0); g.lineTo(3, y1); g.stroke(); g.lineWidth = 1; g.beginPath(); g.moveTo(8.5, y0); g.lineTo(8.5, y1); g.stroke(); }
     levels.fill(0);
     if (perf) {
+      g.save(); g.beginPath(); g.rect(10, 0, W, H); g.clip();
       const t0 = now - x0 / pps - 1.5, t1 = now + (W - x0) / pps;
       for (const n of perf.notes) {
         if (n.t > t1) break; if (n.t + n.d < t0) continue;
@@ -87,7 +88,8 @@
         else { g.lineWidth = 1; g.beginPath(); g.moveTo(x + r * 2.1, y); g.lineTo(x + r * 2.1, y - gap * 2.4); g.stroke(); }
       }
       g.textBaseline = 'alphabetic'; g.textAlign = 'left';
-      const fs = W < 560 ? 17 : 21; for (const w of perf.words) { const x = X(w.t); if (x < -30 || x > W) continue; const on = playing && now >= w.t && now < w.e; g.font = `${on ? 800 : 700} ${fs}px "Nanum Myeongjo",serif`; g.fillStyle = on ? C.hit : C.ink; g.fillText(w.c, x, H - PADB + 14); }
+      const fs = W < 560 ? 17 : 21; for (const w of perf.words) { const x = X(w.t); if (x < -30 || x > W) continue; const on = playing && now >= w.t && now < w.e; g.font = `${on ? 800 : 700} ${fs}px "Nanum Myeongjo",serif`; g.fillStyle = on ? C.hit : C.ink; g.fillText(w.c, x, H - PADB + 18); }
+      g.restore();
     }
     g.strokeStyle = C.hit; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x0, PADT); g.lineTo(x0, H - PADB - 6); g.stroke();
     bars.forEach((b, i) => { b.style.transform = `scaleX(${levels[i].toFixed(3)})`; });

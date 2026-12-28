@@ -6,13 +6,15 @@ const ORCH = (() => {
   const KF = Array.from({length: NK}, (_, k) => hz(KLO + k));
   const OPT = {
     rate: 1.7,        // 말 속도 (말하는 피아노와 같음)
-    f0db: 175,        // 목소리 높이(Hz)
+    f0db: 160,        // 목소리 높이(Hz)
     prosody: 'ktobi', range: 10, wordGap: 0, apLen: 1.15, ipLen: 1.7, larUp: 1.2, lateral: true, medial: true,
-    pre: 3,           // 고음 강조 dB/옥타브 (500Hz 위)
+    pre: 2,           // 고음 강조 dB/옥타브 (500Hz 위)
     beta: 0.5,        // 분해 기준 (0 = 비율 오차, 1 = 절대 오차)
     it1: 30, it2: 12, // 분해 반복 횟수
-    pluck: 0.35,      // 모음이 터지는 순간 하프·피아노가 맡는 몫
-    noise: 1,         // 숨소리·활 소리 세기
+    pluck: 0.03,      // 모음이 터지는 순간 하프·피아노가 맡는 몫
+    rehearse: 3, fix: 0.7,   // 리허설 횟수와 한 번에 고치는 정도
+    div: 1,           // 악기마다 동시에 내는 음 수 배율
+    noise: 1.2,         // 숨소리·활 소리 세기
     mute: []
   };
 
@@ -481,6 +483,7 @@ const ORCH = (() => {
   // 말소리 → 총보: 음표 {i 악기, q 배음, s 시작 프레임, g[] 프레임별 세기, m 음높이}
   function orchestrate(frames, sy) {
     const X = targets(frames), nf = X.length, notes = [];
+    X.forEach(x => { if (x) x.T0 = Float64Array.from(x.T); });
     let emax = 1e-30; X.forEach(x => { if (x) emax = Math.max(emax, x.e); });
     const syl = sy.filter(o => o.t === 'syl').map(o => o.f0span);
     // ① 하프·피아노: 음절마다 모음이 터지는 순간을 한 번 치고 울림으로 받친다
@@ -502,7 +505,7 @@ const ORCH = (() => {
           const d = Math.pow(10, -sm.dec * (t - on) * 0.01 / 10); G.push(g[k]);
           if (X[t]) for (let h = A.q - 1; h < Math.min(HH, X[t].H); h += A.q) X[t].T[h] = Math.max(X[t].T[h] * 0.15, X[t].T[h] - g[k] * d * A.w[h]);
         }
-        notes.push({i: A.i, q: A.q, s: on, g: G, m: A.m, pluck: true});
+        notes.push({i: A.i, q: A.q, s: on, g: G, m: A.m, w: A.w, pluck: true});
       });
     }
     // ② 현·목관·금관: 음절마다 맡을 음을 정하고(자리 수 제한), 10ms마다 세기를 다시 맞춘다
@@ -535,7 +538,7 @@ const ORCH = (() => {
         const g = G[k]; let mx = 0; for (const v of g) mx = Math.max(mx, v); if (mx < emax * 1e-6) return;
         // 이어진 구간마다 음표 하나 (30ms 미만 토막은 버림)
         let s = -1; for (let t = 0; t <= g.length; t++) { const on = t < g.length && g[t] > emax * 1e-7;
-          if (on && s < 0) s = t; if (!on && s >= 0) { if (t - s >= 3) notes.push({i: A.i, q: A.q, s: a + s, g: Array.from(g.subarray(s, t)), m: A.m}); s = -1; } }
+          if (on && s < 0) s = t; if (!on && s >= 0) { if (t - s >= 3) notes.push({i: A.i, q: A.q, s: a + s, g: Array.from(g.subarray(s, t)), m: A.m, w: A.w}); s = -1; } }
       });
     }
     notes.sort((p, q) => p.s - q.s);
@@ -544,7 +547,7 @@ const ORCH = (() => {
   // 악기마다 동시에 낼 수 있는 음 수까지만 남긴다
   function cap(at, g) {
     INST.forEach((I, i) => { const ks = []; at.forEach((A, k) => { if (A.i === i && g[k] > 0) ks.push(k); });
-      ks.sort((p, q) => g[q] * at[q].s - g[p] * at[p].s); ks.slice(I.max).forEach(k => { g[k] = 0; }); });
+      ks.sort((p, q) => g[q] * at[q].s - g[p] * at[p].s); ks.slice(Math.max(1, Math.round(I.max * OPT.div))).forEach(k => { g[k] = 0; }); });
   }
 
   // ======================= 소리 만들기 =======================
@@ -586,7 +589,8 @@ const ORCH = (() => {
     NOISE = [mk('flute', 0), mk('violin', 6)];
     return NOISE;
   }
-  function render(score) {
+  // 음높이가 있는 소리: 모든 악기 음표를 더한다
+  function renderNotes(score) {
     const {notes, X} = score, nf = X.length, out = new Float32Array((nf + 45) * HOP);
     const f0 = new Float64Array(nf + 2); let last = OPT.f0db;       // 음높이는 말의 억양을 그대로 미끄러지듯 따라간다
     for (let t = 0; t < nf; t++) { if (X[t]) last = X[t].f0; f0[t] = last; } f0[nf] = f0[nf + 1] = last;
@@ -610,6 +614,31 @@ const ORCH = (() => {
         a0 = a1;
       }
     }
+    return out;
+  }
+  // 리허설: 연주한 소리의 배음 세기를 재서 목표와 다른 만큼 음표 세기를 고친다 (같은 배음을 내는 악기끼리 상쇄되는 것 보정)
+  function rehearse(score) {
+    const {notes, X} = score, nf = X.length, y = renderNotes(score), L = 441, win = Float64Array.from({length: 2 * L}, (_, i) => 0.5 - 0.5 * Math.cos(Math.PI * i / L)), R = new Array(nf).fill(null);
+    for (let t = 0; t < nf; t++) {
+      const x = X[t]; if (!x || x.e < score.emax * 1e-4) continue;
+      const seg = new Float64Array(2 * L), o = t * HOP + (HOP >> 1) - 2 * L; for (let i = 0; i < 2 * L; i++) seg[i] = (y[o + 2 * i] || 0) * win[i];      // 40ms 창, 22kHz
+      let tm = 0; for (const v of x.T0) tm = Math.max(tm, v);
+      R[t] = new Float64Array(x.H);
+      for (let h = 0; h < x.H; h++) {
+        const c = 2 * Math.cos(2 * Math.PI * (h + 1) * x.f0 * 2 / SR); let a = 0, b = 0; for (let i = 0; i < 2 * L; i++) { const s = seg[i] + c * a - b; b = a; a = s; }
+        const M = 2 * (a * a + b * b - c * a * b) / (L * L), fl = tm * 1e-4; R[t][h] = Math.max(0.2, Math.min(5, (x.T0[h] + fl) / (M + fl)));
+      }
+    }
+    for (const n of notes) {
+      if (n.pluck) continue; let ws = 0; for (const v of n.w) ws += v;
+      const r = n.g.map((_, t) => { const q = R[n.s + t]; if (!q) return 1; let s = 0; for (let h = n.q - 1; h < Math.min(q.length, n.w.length); h += n.q) s += n.w[h] * Math.log(q[h]); return Math.exp(OPT.fix * s / ws); });
+      n.g = n.g.map((v, t) => v * (0.25 * (r[t - 1] ?? r[t]) + 0.5 * r[t] + 0.25 * (r[t + 1] ?? r[t])));
+    }
+  }
+  function render(score) {
+    const {X} = score, nf = X.length;
+    for (let k = 0; k < OPT.rehearse; k++) rehearse(score);
+    const out = renderNotes(score);
     // 무성음(ㅅ·ㅊ·ㅎ·거센소리·된소리)은 숨소리와 활 소리로
     if (OPT.noise > 0) {
       const N = breath(), n = 1024, win = Float64Array.from({length: n}, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / n)), scale = 2 * HOP / n / Math.sqrt(1.5) * 1.22;

@@ -14,7 +14,7 @@ def analyze(x):
     _, _, Z = ss.stft(x, SR, nperseg=768, noverlap=768 - 120, boundary='even', padded=True)
     Pz = np.abs(Z) ** 2; fz = np.fft.rfftfreq(768, 1 / SR); n = min(Pz.shape[1], len(f0))
     ez = Pz[:, :n].sum(0); lo = Pz[fz < 1000, :n].sum(0) / (ez + 1e-20)
-    c = np.zeros(len(f0), bool); c[:n] = (f0[:n] == 0) & (ez > ez.max() * .01) & (lo > .6)     # 놓친 유성음 복구
+    c = np.zeros(len(f0), bool); c[:n] = (f0[:n] == 0) & (ez > ez.max() * .1) & (lo > .85)     # 놓친 유성음 복구 (숨소리를 모음으로 바꾸지 않게 엄격히)
     if c.any() and (f0 > 0).any(): v = np.where(f0 > 0)[0]; f0[c] = np.interp(np.where(c)[0], v, f0[v])
     sp = pw.cheaptrick(x, f0, t, SR); ap = pw.d4c(x, f0, t, SR); df = SR / 2 / (sp.shape[1] - 1)
     kb = KF / df; i = np.floor(kb).astype(int); w = kb - i
