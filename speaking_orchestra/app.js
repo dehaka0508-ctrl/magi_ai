@@ -124,7 +124,13 @@
   $('names').addEventListener('click', e => { const b = e.target.closest('button'); if (b) toggle(b.dataset.id); });
   if (hall) {
     Stage3D.setMuted(muted); const at = e => { const r = $('hall3d').getBoundingClientRect(); return Stage3D.pick(e.clientX - r.left, e.clientY - r.top); };
-    $('hall3d').addEventListener('click', e => { const id = at(e); if (id) toggle(id); }); $('hall3d').addEventListener('pointermove', e => { if (e.pointerType === 'mouse') $('hall3d').style.cursor = at(e) ? 'pointer' : ''; });
+    $('hall3d').addEventListener('click', e => { const id = at(e); if (id) toggle(id); });
+    // 무대를 끌면 시점이 돌아간다. 끌고 난 뒤의 클릭은 연주자를 누른 것으로 치지 않는다
+    let drag = null, moved = false, due = 0; const box = $('hall'), show = () => { due = 0; placeNames(); if (!playing) Stage3D.frame(0, false); };
+    box.addEventListener('pointerdown', e => { if (e.button || !e.isPrimary || !$('parts').hidden) return; drag = {x: e.clientX, y: e.clientY}; moved = false; });
+    addEventListener('pointermove', e => { if (!drag || !e.isPrimary) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (!moved && Math.hypot(dx, dy) < 6) return; moved = true; box.classList.add('drag'); drag = {x: e.clientX, y: e.clientY}; Stage3D.turn(dx, dy); if (!due) due = requestAnimationFrame(show); });
+    const drop = () => { drag = null; box.classList.remove('drag'); }; addEventListener('pointerup', drop); addEventListener('pointercancel', drop);
+    box.addEventListener('click', e => { if (moved) { moved = false; e.stopPropagation(); e.preventDefault(); } }, true); $('hall3d').addEventListener('pointermove', e => { if (e.pointerType === 'mouse') $('hall3d').style.cursor = !drag && at(e) ? 'pointer' : ''; });
   }
   // 이름표는 머리 바로 위에 띄운다. 서로 닿으면 제자리에서 조금만 비키고, 뒷사람 얼굴은 되도록 가리지 않는다
   const NUDGE = []; for (let dy = -16; dy <= 18; dy += 2) for (let dx = -30; dx <= 30; dx += 2) NUDGE.push([dx, dy, Math.hypot(dx, dy * 1.3)]); NUDGE.sort((a, b) => a[2] - b[2]);
