@@ -15,6 +15,7 @@ body{margin:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background
 header{display:flex;align-items:baseline;gap:4px 16px;flex-wrap:wrap;padding:12px 16px 10px}
 h1{margin:0;font:800 clamp(24px,4.4vw,38px)/1.1 "Nanum Myeongjo",serif}
 header p{margin:0;font-size:14px}
+#all{margin-left:auto;align-self:center;height:44px;margin-block:-8px;padding:0 14px;border:0;background:var(--btn);color:var(--btnink);font:600 14px/1 "IBM Plex Sans KR",system-ui,sans-serif;cursor:pointer;white-space:nowrap}#all[hidden]{display:none}
 main{position:relative;background:var(--paper);display:grid;grid-template-columns:auto minmax(0,1fr)}
 #names{display:grid;grid-template-rows:repeat(14,minmax(0,1fr));width:clamp(92px,15vw,148px);padding:8px 0 54px 10px}
 #names button{position:relative;border:0;background:none;color:var(--ink);font:700 clamp(12.5px,1.7vw,16px)/1 "Nanum Myeongjo",serif;text-align:right;padding:0 10px 0 6px;cursor:pointer;overflow:hidden;white-space:nowrap}
@@ -44,7 +45,7 @@ footer{grid-column:1/-1;position:absolute;right:10px;bottom:3px;white-space:nowr
 </style>
 </head>
 <body>
-<header><h1>말하는 오케스트라</h1><p>악기 14개가 목소리의 배음을 나눠 연주합니다. 악기 이름을 누르면 그 악기가 쉽니다.</p></header>
+<header><h1>말하는 오케스트라</h1><p>악기 14개가 목소리의 배음을 나눠 연주합니다. 악기 이름을 누르면 그 악기가 쉽니다.</p><button type="button" id="all" hidden></button></header>
 <main>
   <div id="names" role="group" aria-label="악기 켜고 끄기"></div>
   <div id="stage"><canvas id="score" role="img" aria-label="지금 연주하는 총보: 위에서부터 목관, 금관, 하프와 피아노, 현악기"></canvas><div id="toast" role="status"></div></div>

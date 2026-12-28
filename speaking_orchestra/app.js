@@ -4,7 +4,7 @@
   const input = $('text'), btn = $('play'), btnLabel = btn.querySelector('span'), btnPath = btn.querySelector('path'), canvas = $('score'), stage = $('stage'), g = canvas.getContext('2d');
   const MAXLEN = 300, LEAD = 0.25;
   let ready = false, playing = false, preparing = false, actx = null, src = null, startAt = 0, perf = null;
-  const muted = new Set(); try { for (const k of JSON.parse(localStorage.getItem('orch-mute') || '[]')) muted.add(k); if (muted.size >= INST.length) muted.clear(); } catch (e) {}
+  const muted = new Set(); try { localStorage.removeItem('orch-mute'); } catch (e) {}      // 쉬는 악기는 저장하지 않는다: 새로 열면 늘 14개 모두 연주
 
   function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('show'), 2500); }
   function setBtn(s, label) {
@@ -96,13 +96,14 @@
   }
   $('names').innerHTML = INST.map(I => `<button type="button" data-id="${I.id}"><i></i><span>${I.ko}</span></button>`).join('');
   const bars = [...document.querySelectorAll('#names i')], nameBtns = [...document.querySelectorAll('#names button')];
-  const showMute = () => nameBtns.forEach(b => { const off = muted.has(b.dataset.id); b.setAttribute('aria-pressed', String(!off)); b.title = off ? '눌러서 다시 넣기' : '눌러서 쉬게 하기'; });
+  const showMute = () => { $('all').hidden = !muted.size; $('all').textContent = `쉬는 악기 ${muted.size} · 모두 켜기`; nameBtns.forEach(b => { const off = muted.has(b.dataset.id); b.setAttribute('aria-pressed', String(!off)); b.title = off ? '눌러서 다시 넣기' : '눌러서 쉬게 하기'; }); };
   $('names').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return; const id = b.dataset.id;
     if (muted.has(id)) muted.delete(id); else { const left = INST.filter(I => !muted.has(I.id) && I.id !== id); if (!left.some(I => !I.decay)) { toast('관악기나 현악기가 하나는 있어야 해요'); return; } muted.add(id); }
-    try { localStorage.setItem('orch-mute', JSON.stringify([...muted])); } catch (err) {}
-    showMute(); if (playing || preparing) stop(); if (ready) request().catch(() => {});
+    const ko = INST.find(I => I.id === id).ko; toast(muted.has(id) ? ko + ' 쉼 · 다시 누르면 연주해요' : ko + ' 다시 연주해요'); remute();
   });
+  const remute = () => { showMute(); if (playing || preparing) stop(); if (ready) request().catch(() => {}); };
+  $('all').addEventListener('click', () => { muted.clear(); toast('악기 14개가 모두 연주해요'); remute(); });
 
   // ======================= 재생 =======================
   function stop() { if (src) { src.onended = null; try { src.stop(); } catch (e) {} src = null; } playing = preparing = false; setBtn('play'); draw(0); }
