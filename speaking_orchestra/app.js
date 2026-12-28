@@ -18,7 +18,7 @@
   try {
     worker = new Worker('engine.js');
     worker.onmessage = e => { const w = waiting.get(e.data.id); waiting.delete(e.data.id); if (w) e.data.err ? w.rej(new Error(e.data.err)) : w.res(e.data.r); };
-    worker.onerror = () => { worker = null; if (keep) { ORCH.loadDB(keep.db); ORCH.setInstruments(keep.meta, keep.pcm); } for (const w of waiting.values()) runHere(w.job).then(w.res, w.rej); waiting.clear(); };
+    worker.onerror = () => { worker = null; if (keep) { ORCH.loadDB(keep.db); ORCH.setInstruments(keep.meta, keep.pcm); ORCH.setProsody(keep.net); } for (const w of waiting.values()) runHere(w.job).then(w.res, w.rej); waiting.clear(); };
   } catch (e) { worker = null; }
   const runHere = job => new Promise((res, rej) => setTimeout(() => { try { res(ORCH.run(job.text, job.mute)); } catch (e) { rej(e); } }, 30));
   const run = job => !worker ? runHere(job) : new Promise((res, rej) => { const id = ++seq; waiting.set(id, {res, rej, job}); worker.postMessage({id, ...job}); });
@@ -49,14 +49,14 @@
     const TOTAL = 16332395; let got = 0; const on = n => { got += n; setBtn('load', Math.min(99, Math.round(100 * got / TOTAL)) + '%'); };
     setBtn('load', '0%');
     try {
-      const meta = await (await fetch('inst/instruments.json')).json(), ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, SR, SR), pcm = {};
+      const [meta, net] = await Promise.all(['inst/instruments.json', 'prosody.json'].map(async u => { const r = await fetch(u); if (!r.ok) throw new Error(u); return r.json(); })), ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, SR, SR), pcm = {};
       const db = (async () => {
         const bin = atob(new TextDecoder().decode(await bytes('korean_syllables2.b64.txt', on)).trim()), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
         return new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
       })();
       await Promise.all(INST.map(async I => { const u = await bytes('inst/' + I.id + '.mp3', on); pcm[I.id] = (await new Promise((a, b) => { const p = ctx.decodeAudioData(u.buffer, a, b); if (p && p.then) p.then(a, b); })).getChannelData(0).slice(); }));
-      keep = {db: await db, meta, pcm};
-      if (worker) { worker.postMessage({type: 'db', buf: keep.db}); worker.postMessage({type: 'inst', meta, pcm}); } else { ORCH.loadDB(keep.db); ORCH.setInstruments(meta, pcm); }
+      keep = {db: await db, meta, pcm, net};
+      if (worker) { worker.postMessage({type: 'db', buf: keep.db}); worker.postMessage({type: 'inst', meta, pcm}); worker.postMessage({type: 'prosody', net}); } else { ORCH.loadDB(keep.db); ORCH.setInstruments(meta, pcm); ORCH.setProsody(net); }
       ready = true; setBtn('play'); $('dl').disabled = false; request().catch(() => {});
     } catch (e) { setBtn('load', '실패'); btn.classList.remove('wait'); toast('악기 소리를 불러오지 못했어요. 새로고침해 주세요.'); }
   }

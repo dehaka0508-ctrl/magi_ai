@@ -6,13 +6,19 @@ const ORCH = (() => {
   const KF = Array.from({length: NK}, (_, k) => hz(KLO + k));
   const OPT = {
     rate: 1.7,        // 말 속도 (말하는 피아노와 같음)
-    f0db: 160,        // 목소리 높이(Hz)
-    prosody: 'ktobi', range: 10, wordGap: 0, apLen: 1.15, ipLen: 1.7, larUp: 1.2, lateral: true, medial: true,
+    f0db: 170,        // 목소리 높이(Hz)
+    prosody: 'model', // model: 문장 낭독에서 배운 말투, ktobi: 규칙
+    tempo: 1.2,       // 자연 낭독보다 조금 천천히
+    flux: 1,          // 변하는 소리를 지키는 정도 (0 = 고르게 압축)
+    minV: 7,          // 아주 짧은 모음을 알아듣게 늘여 주는 정도(10ms)
+    legato: 3,      // 앞 음절의 음을 이어 맡으려는 정도 (0 = 음절마다 새로)
+    lilt: 1.1, dyn: 0.8, stop: 0.4,   // 억양 폭, 음절 세기 차이, 문장 사이 쉼(초)
+    range: 10, wordGap: 0, apLen: 1.15, ipLen: 1.7, larUp: 1.2, lateral: true, medial: true,
     pre: 2,           // 고음 강조 dB/옥타브 (500Hz 위)
     beta: 0.5,        // 분해 기준 (0 = 비율 오차, 1 = 절대 오차)
     it1: 30, it2: 12, // 분해 반복 횟수
     pluck: 0.03,      // 모음이 터지는 순간 하프·피아노가 맡는 몫
-    rehearse: 3, fix: 0.7,   // 리허설 횟수와 한 번에 고치는 정도
+    rehearse: 8, fix: 0.7,   // 리허설 횟수와 한 번에 고치는 정도
     div: 1,           // 악기마다 동시에 내는 음 수 배율
     noise: 1.2,         // 숨소리·활 소리 세기
     mute: []
@@ -220,6 +226,62 @@ const ORCH = (() => {
       : u.t === 'space' ? ' ' : u.t === 'punct' ? u.ch : '').join('');
   }
 
+  // ======================= 말투 모델 =======================
+  // 같은 목소리가 1,300문장을 통째로 읽은 것을 음절마다 정렬해 배운 작은 순환 신경망(양방향 GRU 2층, 48칸).
+  // 음절마다 첫소리·모음 길이, 음높이 3점, 세기, 뒤따르는 쉼을 낸다. (tools/prosody/)
+  let NET = null;
+  function setProsody(j) {
+    NET = {};
+    for (const k in j) {
+      const bin = typeof atob === 'function' ? atob(j[k].d) : Buffer.from(j[k].d, 'base64').toString('latin1'), a = new Float32Array(bin.length / 2);
+      for (let i = 0; i < a.length; i++) { let v = bin.charCodeAt(2 * i) | bin.charCodeAt(2 * i + 1) << 8; if (v > 32767) v -= 65536; a[i] = v * j[k].s; }
+      NET[k] = a;
+    }
+  }
+  function affine(W, b, x) {
+    const n = b.length, m = x.length, y = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let s = b[i]; for (let j = 0; j < m; j++) s += W[i * m + j] * x[j]; y[i] = s; }
+    return y;
+  }
+  function gru(X, l, back) {
+    const sf = `_l${l}${back ? '_reverse' : ''}`, Wi = NET['g.weight_ih' + sf], bi = NET['g.bias_ih' + sf], Wh = NET['g.weight_hh' + sf], bh = NET['g.bias_hh' + sf];
+    const H = bi.length / 3, out = new Array(X.length), sg = v => 1 / (1 + Math.exp(-v)); let h = new Float32Array(H);
+    for (let q = 0; q < X.length; q++) {
+      const t = back ? X.length - 1 - q : q, a = affine(Wi, bi, X[t]), b = affine(Wh, bh, h), nh = new Float32Array(H);
+      for (let i = 0; i < H; i++) { const r = sg(a[i] + b[i]), z = sg(a[H + i] + b[H + i]), n = Math.tanh(a[2 * H + i] + r * b[2 * H + i]); nh[i] = (1 - z) * n + z * h[i]; }
+      out[t] = h = nh;
+    }
+    return out;
+  }
+  // 한 문장의 음절들 → 말투. R: [{u, w, ph}], ends: {ph: 문장부호}
+  function predictProsody(R, ends) {
+    const n = R.length, COD = ['', 'K', 'N', 'T', 'L', 'M', 'P', 'NG'], PU = '.?!,', last = Math.max(...R.map(r => r.ph)), first = R[0].ph;
+    let X = R.map((r, i) => {
+      const x = new Float32Array(72), one = (a, k) => { x[a + k] = 1; }, wi = R.findIndex(q => q.w === r.w), wl = R.filter(q => q.w === r.w).length;
+      const ws = [...new Set(R.filter(q => q.ph === r.ph).map(q => q.w))], k = ws.indexOf(r.w), pu = PU.indexOf(ends[r.ph] || '.');
+      one(0, r.u.cho === 'l' ? 19 : CHO.indexOf(r.u.cho)); one(20, r.u.ji); one(41, COD.indexOf(r.u.coda || ''));
+      one(49, Math.min(i - wi, 3)); one(53, Math.min(wl - 1 - i + wi, 3)); one(57, Math.min(k, 3)); one(61, Math.min(ws.length - 1 - k, 3)); one(65, pu < 0 ? 0 : pu);
+      x[69] = +(r.ph === first); x[70] = +(r.ph === last); x[71] = Math.min(wl, 8) / 8;
+      return affine(NET['i.weight'], NET['i.bias'], x).map(Math.tanh);
+    });
+    for (const l of [0, 1]) { const f = gru(X, l, false), b = gru(X, l, true); X = f.map((v, i) => { const o = new Float32Array(v.length * 2); o.set(v); o.set(b[i], v.length); return o; }); }
+    return X.map(x => { const y = affine(NET['o.weight'], NET['o.bias'], x);
+      return {on: Math.exp(y[0]) - 1, vo: Math.exp(y[1]), f: [y[2] * 4, y[3] * 4, y[4] * 4], lev: y[5] * 6, brk: y[6] > 0 ? Math.max(4, Math.exp(y[7]) - 1) : 0}; });
+  }
+  // 음절열에 말투를 붙이고, 자연스러운 자리에만 쉼을 넣는다
+  function applyProsody(sy) {
+    const out = []; let cur = [], ends = {};
+    const flush = () => { if (cur.length) predictProsody(cur, ends).forEach((p, i) => { cur[i].pm = p; }); cur = []; ends = {}; };
+    for (const o of sy) { if (o.t === 'syl') cur.push(o); else if (o.end) { ends[o.ph] = o.pc; if (o.pc !== ',') flush(); } }
+    flush();
+    sy.forEach((o, i) => {
+      if (o.t === 'pause' && o.end) { const p = out[out.length - 1]; if (o.pc === ',' && p && p.pm) o.fr = Math.max(8, p.pm.brk) * OPT.tempo; else o.fr = OPT.stop * 100 * OPT.tempo; }
+      out.push(o); const nx = sy[i + 1];
+      if (o.t === 'syl' && nx && nx.t === 'syl' && nx.w !== o.w && o.pm.brk && !nx.u.linked) out.push({t: 'pause', fr: o.pm.brk * OPT.tempo, ci: o.ci, w: o.w, ph: o.ph});
+    });
+    return out;
+  }
+
   // ======================= 음절 DB (KPD3) =======================
   // 0~3359: (첫소리 20 × 중성 21 × 받침소리 8), 3360~: 낱말 안 첫소리(19 × 21)
   let DBK = null;
@@ -248,7 +310,7 @@ const ORCH = (() => {
   function toSyllables(text) {
     const units = syllableUnits(text, true), out = [], plan = prosodyPlan(units);
     let word = 0, phrase = 0, last = false;
-    const kt = OPT.prosody === 'ktobi';
+    const kt = OPT.prosody !== 'none';
     for (const u of units) {
       if (u.t === 'syl') {
         // 받침 ㄹ 뒤 ㄹ은 설측음 [l] 음절(20번째 첫소리)을, 그 밖의 ㄹ은 탄설음 [ɾ] 음절을 쓴다
@@ -262,11 +324,11 @@ const ORCH = (() => {
         if (gap > 0) out.push({t:'pause', dur:gap, ci:u.ci, w:word, ph:phrase});
         word++; last = kt;
       }
-      else if (u.t === 'punct') { out.push({t:'pause', dur: kt && u.ch === ',' ? 0.2 : 0.32, ci:u.ci, w:word, ph:phrase, end:true, q:u.q}); word++; phrase++; last = false; }
+      else if (u.t === 'punct') { out.push({t:'pause', dur: kt && u.ch === ',' ? 0.2 : 0.32, ci:u.ci, w:word, ph:phrase, end:true, q:u.q, pc:u.ch}); word++; phrase++; last = false; }
     }
     for (let i = 0; i < out.length; i++) if (out[i].t === 'syl') { const n = out[i + 1]; out[i].next = n && n.t === 'syl' ? n.u : null; }
     const qOf = {}; out.forEach(o => { if (o.end) qOf[o.ph] = o.q; }); out.forEach(o => { o.q = !!qOf[o.ph]; });
-    return out;
+    return NET && OPT.prosody === 'model' ? applyProsody(out) : out;
   }
   // 음절 프레임을 목표 길이로: 변화가 큰 구간(자음·전이)은 보존하고 안정 구간(모음 가운데)을 늘이거나 줄인다
   const BW = KF.map(f => f * 0.0595), BN = Array.from({length: NB}, (_, b) => KF[b * 4 + 2] * 0.238);
@@ -283,6 +345,24 @@ const ORCH = (() => {
     }
     return out;
   }
+  // 소리가 변하는 곳(이중모음의 움직임, 자음과 이어지는 곳, 받침)은 원래 빠르기를 지키고, 가만히 있는 곳을 줄이거나 늘인다
+  function resampleFlux(p, n) {
+    const m = p.length; if (m < 6 || m === n || !OPT.flux) return resample(p, n);
+    const L = p.map(f => { const o = []; let mx = 1e-30; for (let b = 0; b < NB; b++) { let e = f.N[b] * BN[b]; for (let k = b * 4; k < b * 4 + 4; k++) e += f.P[k] * BW[k]; o.push(e); mx = Math.max(mx, e); } return o.map(v => Math.max(-30, 10 * Math.log10(v / mx + 1e-9))); });
+    let w = L.map((_, i) => { const a = L[Math.max(0, i - 1)], b = L[Math.min(m - 1, i + 1)]; let s = 0; for (let k = 0; k < NB; k++) s += Math.abs(a[k] - b[k]); return s; });
+    w = w.map((v, i) => (w[Math.max(0, i - 1)] + 2 * v + w[Math.min(m - 1, i + 1)]) / 4); const mean = w.reduce((a, b) => a + b, 0) / m || 1;
+    w = w.map(v => Math.pow(0.15 + v / mean, OPT.flux));
+    const dur = c => n < m ? w.map(v => Math.min(1, c * v)) : w.map(v => 1 + c / v), sum = a => a.reduce((x, y) => x + y, 0);
+    let lo = 0, hi = 1e4; for (let q = 0; q < 50; q++) { const c = (lo + hi) / 2; if (sum(dur(c)) < n) lo = c; else hi = c; }
+    const D = dur(hi), cum = [0]; for (const v of D) cum.push(cum[cum.length - 1] + v);
+    const out = []; let i = 0;
+    for (let j = 0; j < n; j++) {
+      const t = (j + 0.5) * cum[m] / n; while (i < m - 1 && cum[i + 1] < t) i++;
+      const pos = Math.max(0, Math.min(m - 1, i + (t - cum[i]) / Math.max(1e-6, D[i]) - 0.5)), a = Math.floor(pos), b = Math.min(m - 1, a + 1), u = pos - a, A = p[a], B = p[b];
+      out.push({P: A.P.map((v, k) => v * (1 - u) + B.P[k] * u), N: A.N.map((v, k) => v * (1 - u) + B.N[k] * u)});
+    }
+    return out;
+  }
   // 음절을 첫소리(모음 핵 앞)·모음 핵(최대 -12dB 이내)·끝(받침·감쇠)으로 나눠 각각 목표 길이(프레임)로.
   // 자음 부분은 녹음 길이의 0.6~1.6배 안에서만 바꿔 자음 소리가 일그러지지 않게 한다
   function warp3(fr, on, vo, co, a0) {
@@ -292,8 +372,9 @@ const ORCH = (() => {
     if (a < 0) { a = 0; b = fr.length - 1; }
     if (a0 && a0 < b) a = a0;
     const P0 = fr.slice(0, a), P1 = fr.slice(a, b + 1), P2 = fr.slice(b + 1);
-    const cl = (n0, n1) => n0 === 0 ? 0 : Math.max(Math.round(n0 * 0.6), Math.min(Math.round(n0 * 1.6), Math.round(n1)));
-    return resample(P0, cl(P0.length, on)).concat(resample(P1, Math.max(3, Math.round(vo))), resample(P2, cl(P2.length, co)));
+    const cl = (n0, n1) => n0 === 0 ? 0 : Math.max(Math.round(n0 * (OPT.prosody === 'model' ? 0.45 : 0.6)), Math.min(Math.round(n0 * 1.6), Math.round(n1)));
+    const tag = (fs, z) => fs.map(f => ({P: f.P, N: f.N, z}));       // z: 0 첫소리, 1 모음, 2 받침
+    return tag(resample(P0, cl(P0.length, on)), 0).concat(tag((OPT.prosody === 'model' ? resampleFlux : resample)(P1, Math.max(3, Math.round(vo))), 1), tag(resample(P2, cl(P2.length, co)), 2));
   }
   // 첫소리 종류: 파열·파찰음은 막힘(무음) 구간이 신호, 공명음(ㄴㄹㅁㅇ, 설측 ㄹ)은 앞 소리와 이어진다
   const STOP_ON = new Set([0, 1, 3, 4, 7, 8, 12, 13, 14, 15, 16, 17]);
@@ -331,6 +412,7 @@ const ORCH = (() => {
     const fix = (f, w) => ({P: f.P.map((v, k) => v * Math.pow(10, gP[k] * w)), N: f.N.map((v, k) => v * Math.pow(10, gN[k] * w))});
     return cv.map((f, i) => { const d = cv.length - 1 - i; return d < 3 ? fix(f, -0.5 * (1 - d / 3)) : f; }).concat(vc.map((f, i) => i < L ? fix(f, 0.5 * (1 - i / L)) : f));
   }
+  const voStart = (fr, [s, e]) => { for (let i = Math.max(0, s); i < e; i++) if (fr[i] && fr[i].z === 1) return i; return s; };
   function assembleDB(sy) {
     const frames = [];
     const onsetOf = o => Math.floor(Math.floor(o.id / 8) / 21);
@@ -338,7 +420,7 @@ const ORCH = (() => {
     const xfOf = (o, prevVoiced) => !prevVoiced ? 0 : onsetOf(o) === 19 ? 5 : onsetOf(o) === 5 ? 2 : SON_ON.has(onsetOf(o)) ? 4 : 2;
     sy.forEach((o, i) => {
       if (o.t === 'pause') {
-        const n = Math.round(o.dur * OPT.rate / 0.01);
+        const n = Math.round(o.fr || o.dur * OPT.rate / 0.01);
         for (let k = 0; k < n; k++) frames.push({P:null, ci:o.ci, w:o.w, ph:o.ph, q:o.q});
         return;
       }
@@ -354,14 +436,18 @@ const ORCH = (() => {
         if (r > 0) { raw = joinVowel(cv.slice(0, r + 1), raw.slice(q + 1)); a0 = r; }
       }
       // 첫소리·모음 핵·받침을 따로 늘이고 줄여 길이 모델에 맞춘다
-      const D = sylDur(o.u, o.info, o.next), k = OPT.rate / 10;
+      const pm = o.pm, D = pm ? {on: pm.on, vo: Math.hypot(pm.vo, OPT.minV), co: 0} : sylDur(o.u, o.info, o.next), k = pm ? OPT.tempo : OPT.rate / 10;
       let src = warp3(raw, D.on * k, D.vo * k + XF, D.co * k, a0);
-      src = src.map(f => Object.assign({ci:o.ci, w:o.w, ph:o.ph, q:o.q, info:o.info}, f));
+      if (pm) {      // 세기: 모음의 가장 큰 순간을 모델이 정한 크기로
+        let pk = 1e-30; for (const f of src) if (f.z === 1) pk = Math.max(pk, fE(f));
+        const g = Math.pow(10, pm.lev * OPT.dyn / 10) / pk; src = src.map(f => ({P: f.P.map(v => v * g), N: f.N.map(v => v * g), z: f.z}));
+      }
+      src = src.map(f => Object.assign({ci:o.ci, w:o.w, ph:o.ph, q:o.q, info:o.info, si:i}, f));
       o.f0span = [frames.length - (XF && src.length > XF ? XF : 0), 0];
       if (XF && src.length > XF) {      // 앞 음절 끝과 교차
         for (let k = 0; k < XF; k++) {
           const a = frames[frames.length - XF + k], b = src[k], w = (k + 1) / (XF + 1);
-          frames[frames.length - XF + k] = {P: a.P.map((v, j) => v * (1 - w) + b.P[j] * w), N: a.N.map((v, j) => v * (1 - w) + b.N[j] * w), ci: w < 0.5 ? a.ci : b.ci, w: b.w, ph: b.ph, q: b.q};
+          frames[frames.length - XF + k] = {P: a.P.map((v, j) => v * (1 - w) + b.P[j] * w), N: a.N.map((v, j) => v * (1 - w) + b.N[j] * w), ci: w < 0.5 ? a.ci : b.ci, w: b.w, ph: b.ph, q: b.q, si: w < 0.5 ? a.si : b.si, z: w < 0.5 ? a.z : b.z};
         }
         src.splice(0, XF);
         // 탄설음 ㄹ[ɾ]: 혀끝이 잇몸을 '톡' 치는 순간의 짧은 소리 약화(약 20ms, -9dB)
@@ -375,13 +461,13 @@ const ORCH = (() => {
       frames.push(...src);
       o.f0span[1] = frames.length;
     });
-    if (OPT.prosody === 'ktobi') {
+    if (OPT.prosody !== 'none') {
       // K-ToBI 음높이: 음절 조절점 → 프레임 보간 → 반음 양자화 (쉼에서 끊김)
       const segsI = []; let curSeg = [];
-      sy.forEach(o => { if (o.t === 'pause') { if (curSeg.length) segsI.push(curSeg); curSeg = []; } else curSeg.push({s: o.f0span[0], e: o.f0span[1], info: o.info}); });
+      sy.forEach(o => { if (o.t === 'pause') { if (curSeg.length) segsI.push(curSeg); curSeg = []; } else curSeg.push({s: o.f0span[0], e: o.f0span[1], info: o.info, pm: o.pm, vs: o.pm ? voStart(frames, o.f0span) : 0}); });
       if (curSeg.length) segsI.push(curSeg);
       for (const sg of segsI) {
-        const pts = f0Points(sg); let cur = null;
+        const pts = sg[0].pm ? sg.flatMap(q => q.pm.f.map((v, k) => [q.vs + (q.e - q.vs) * (k + 0.5) / 3, v * OPT.lilt])) : f0Points(sg); let cur = null;
         for (let i = sg[0].s; i < sg[sg.length - 1].e; i++) {
           const x = frames[i]; if (!x || !x.P) { cur = null; continue; }
           const f0 = OPT.f0db * Math.pow(2, interpPts(pts, i) / 12), m = 69 + 12 * Math.log2(f0 / 440);
@@ -509,7 +595,7 @@ const ORCH = (() => {
       });
     }
     // ② 현·목관·금관: 음절마다 맡을 음을 정하고(자리 수 제한), 10ms마다 세기를 다시 맞춘다
-    let bounds = syl.map(s => s[0]); bounds = bounds.concat([nf]);
+    let bounds = syl.map(s => s[0]); bounds = bounds.concat([nf]); let held = new Set();
     for (let u = 0; u < bounds.length - 1; u++) {
       const a = bounds[u], b = bounds[u + 1]; let ref = -1, re = 0;
       for (let t = a; t < b; t++) if (X[t] && X[t].e > re) { re = X[t].e; ref = t; }
@@ -522,7 +608,9 @@ const ORCH = (() => {
         const H = Math.min(x.H, base.H), g = solve(base.at, x.T, H, new Float64Array(key.length).fill(x.e / key.length), OPT.it1);
         const n = Math.pow(x.e / re, 0.3) / (x.e || 1); for (let k = 0; k < g.length; k++) tot[k] += g[k] * n;
       }
-      cap(base.at, tot);
+      // 앞 음절에서 내던 음은 되도록 이어서 맡는다 (레가토)
+      if (OPT.legato && a > 0 && X[a - 1]) base.at.forEach((A, k) => { if (held.has(key[k])) tot[k] *= OPT.legato; });
+      cap(base.at, tot); held = new Set(key.filter((_, k) => tot[k] > 0));
       const G = key.map(() => new Float64Array(b - a)); let prev = null;
       for (let t = a; t < b; t++) {
         const x = X[t]; if (!x || x.e < emax * 1e-5) { prev = null; continue; }
@@ -542,7 +630,15 @@ const ORCH = (() => {
       });
     }
     notes.sort((p, q) => p.s - q.s);
-    return {notes, X, emax};
+    if (!OPT.legato) return {notes, X, emax};
+    // 같은 악기가 같은 배음을 이어 내면 한 음으로 잇는다: 음절 경계마다 소리가 비지 않게
+    const open = new Map(), out = [];
+    for (const n of notes) {
+      const k = n.i * 100 + n.q, o = n.pluck ? null : open.get(k);
+      if (o && o.s + o.g.length === n.s) { o.cuts.push(o.g.length); o.g = o.g.concat(n.g); continue; }
+      n.cuts = [0]; out.push(n); if (!n.pluck) open.set(k, n);
+    }
+    return {notes: out, X, emax};
   }
   // 악기마다 동시에 낼 수 있는 음 수까지만 남긴다
   function cap(at, g) {
@@ -602,7 +698,8 @@ const ORCH = (() => {
       let pos = n.pluck ? p0 : p0 + rnd() * 0.35 * SR; const rel = n.pluck ? 5 : 1;
       const amp = t => t < 0 || t >= L ? 0 : Math.sqrt(n.g[t]) * M.gain;
       let a0 = n.pluck ? amp(0) : 0;
-      for (let t = 0; t < L + rel; t++) {
+      for (let t = n.pluck || !OPT.legato || !n.s ? 0 : -1;      // 앞 음이 사라지는 10ms 동안 겹쳐서 들어온다
+         t < L + rel; t++) {
         const T = Math.min(nf - 1, n.s + t), a1 = n.pluck ? (t < L - 1 ? amp(0) : amp(0) * Math.max(0, 1 - (t - L + 2) / rel)) : amp(t + 1 < L ? t + 1 : L);
         // 뜯고 치는 악기는 음을 미끄러뜨릴 수 없으니 친 순간의 높이 그대로
         const r0 = n.q * (n.pluck ? fs[n.s] : fs[T]) / sm.f, r1 = n.q * (n.pluck ? fs[n.s] : fs[Math.min(nf - 1, T + 1)]) / sm.f, o = (n.s + t) * HOP;
@@ -637,7 +734,8 @@ const ORCH = (() => {
   }
   function render(score) {
     const {X} = score, nf = X.length;
-    for (let k = 0; k < OPT.rehearse; k++) rehearse(score);
+    const reh = nf > 2000 ? Math.min(5, OPT.rehearse) : OPT.rehearse;      // 20초가 넘으면 기다리는 시간을 줄인다
+    for (let k = 0; k < reh; k++) rehearse(score);
     const out = renderNotes(score);
     // 무성음(ㅅ·ㅊ·ㅎ·거센소리·된소리)은 숨소리와 활 소리로
     if (OPT.noise > 0) {
@@ -675,12 +773,12 @@ const ORCH = (() => {
   // 화면용: 악기별 음표 + 무성음(숨·활) 구간
   function forView(p) {
     const {emax, X} = p.score, db = v => Math.max(0, Math.min(1, 1 + Math.log10(v / emax + 1e-9) / 4));
-    const notes = p.notes.map(n => { let m = 0; for (const v of n.g) m = Math.max(m, v); return {i: n.i, m: Math.round(n.m), t: n.s * 0.01, d: n.g.length * 0.01, v: +db(m).toFixed(3), pl: !!n.pluck}; }).filter(n => n.v > 0.12);
+    const notes = p.notes.flatMap(n => (n.cuts || [0]).map((c, k, a) => Object.assign({}, n, {s: n.s + c, g: n.g.slice(c, a[k + 1])}))).map(n => { let m = 0; for (const v of n.g) m = Math.max(m, v); return {i: n.i, m: Math.round(n.m), t: n.s * 0.01, d: n.g.length * 0.01, v: +db(m).toFixed(3), pl: !!n.pluck}; }).filter(n => n.v > 0.12);
     let s = -1; for (let t = 0; t <= X.length; t++) { const on = t < X.length && X[t] && X[t].ne > Math.max(emax * 2e-4, X[t].e * 0.6);
       if (on && s < 0) s = t; if (!on && s >= 0) { if (t - s >= 2) for (const i of [0, 10]) if (!OPT.mute.includes(INST[i].id)) notes.push({i, m: i ? 88 : 84, t: s * 0.01, d: (t - s) * 0.01, v: 0.6, air: true}); s = -1; } }
     return notes.sort((a, b) => a.t - b.t);
   }
-  return {INST, OPT, SR, run, loadDB, setInstruments, perform, forView, pronounce, clear: () => atomCache.clear(), hasDB: () => !!DBK};
+  return {INST, OPT, SR, toSyllables, assembleDB, run, loadDB, setInstruments, perform, forView, pronounce, clear: () => atomCache.clear(), hasDB: () => !!DBK, setProsody};
 })();
 if (typeof module !== 'undefined') module.exports = ORCH;
 // 웹 워커로 불러오면 메시지로 일한다: 화면이 멈추지 않게
@@ -688,6 +786,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
   self.onmessage = e => {
     const d = e.data;
     if (d.type === 'db') return ORCH.loadDB(d.buf);
+    if (d.type === 'prosody') return ORCH.setProsody(d.net);
     if (d.type === 'inst') return ORCH.setInstruments(d.meta, d.pcm);
     try { const r = ORCH.run(d.text, d.mute); self.postMessage({id: d.id, r}, [r.audio.buffer]); }
     catch (err) { self.postMessage({id: d.id, err: String(err && err.message || err)}); }
