@@ -99,9 +99,9 @@ const Stage3D = (() => {
   // ---------------- 자리 배치: [악기, 지휘자에서의 거리, 각도(왼쪽 -, 오른쪽 +)]. 소리의 좌우 자리와 같은 쪽
   const RISE = r => r < 4.4 ? 0 : r < 6.1 ? 0.28 : r < 7.9 ? 0.62 : 1.02;
   const SEATS = {
-    wide: [['violin', 3.5, -80], ['violin', 3.5, -46], ['violin', 5.2, -71], ['violin', 5.1, -49], ['viola', 3.5, 54], ['viola', 5.2, 28], ['cello', 3.75, 86], ['cello', 5.25, 59], ['bass', 7, 58], ['bass', 7, 76],
+    wide: [['violin', 3.9, -62], ['viola', 3.9, 42], ['cello', 4.0, 80], ['bass', 6.3, 64],
       ['flute', 5.2, -19], ['oboe', 5.2, 8], ['clarinet', 7, -4], ['bassoon', 7, 16.5], ['horn', 8.8, -13.5], ['trumpet', 8.8, 4.5], ['trombone', 8.8, 22], ['tuba', 8.8, 40], ['harp', 8.7, -65], ['piano', 8.4, -39]],
-    tall: [['violin', 3.7, -82], ['violin', 4.0, -47], ['viola', 3.6, 40], ['cello', 3.9, 76], ['bass', 6.4, 72],
+    tall: [['violin', 3.8, -64], ['viola', 3.6, 40], ['cello', 3.9, 76], ['bass', 6.4, 72],
       ['flute', 5.0, -9], ['oboe', 5.0, 20], ['clarinet', 7, 4], ['bassoon', 7, 25], ['horn', 9, -8], ['trumpet', 9, 12], ['trombone', 9, 31], ['tuba', 8.8, 50], ['harp', 10, -39], ['piano', 7.8, -55]]
   };
   function seat() {

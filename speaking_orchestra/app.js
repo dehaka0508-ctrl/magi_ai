@@ -119,7 +119,7 @@
     }
   }
   const remute = () => { showMute(); if (playing || preparing) stop(); if (ready) request().catch(() => {}); };
-  $('all').addEventListener('click', () => { muted.clear(); toast('악기 14개가 모두 연주해요'); remute(); });
+  $('all').addEventListener('click', () => { muted.clear(); toast('악기 14대가 모두 연주해요'); remute(); });
 
   // ======================= 재생 =======================
   function stop() { if (src) { src.onended = null; try { src.stop(); } catch (e) {} src = null; } playing = preparing = false; setBtn('play'); draw(0); }
