@@ -19,7 +19,7 @@ const ORCH = (() => {
     stroke: 5,        // 긴 모음을 다시 긋고 치는 간격 (10ms)
     hold: {wood: 2, brass: 2},      // 관악기가 한 번에 이어 부는 타 수
     share: {string: 0.34, wood: 0.28, brass: 0.18, pluck: 0.2},   // 현·목관·금관·하프와 피아노의 몫
-    floor: 0.35,      // 부 안에서 악기마다 지키는 최소 몫
+    floor: 0.35, min: {all: 0.01, violin: 0.03, viola: 0.03},      // 악기마다 지키는 최소 몫 (부 안에서 / 전체에서)
     temper: 0,        // 으뜸음은 늘 반음 계단. 그 위 화음은 0 = 합주처럼 울림을 맞춰 조율, 1 = 피아노식 평균율
     attack: 0.025,    // 음의 첫소리를 살리는 길이(초)
     ring: 0.03, human: 0.004, hall: 0.18,      // 음 끝 울림(초), 연주자 사이 시간 차(초), 공연장 울림
@@ -605,7 +605,7 @@ const ORCH = (() => {
         // 어느 악기도 묻히지 않게: 부 안에서 최소 몫
         const ids = [...new Set(at.map(o => o.i))], floor = S.p * sh * OPT.floor / ids.length;
         for (const i of ids) { let e = 0, best = -1, bv = 0; at.forEach((o, k) => { if (o.i !== i) return; e += G[k]; let c = 0; for (let h = o.q - 1; h < A.H; h += o.q) c += Math.min(T[h], floor * o.w[h]); if (c > bv) { bv = c; best = k; } });
-          if (e < floor && best >= 0) { if (e > 0) at.forEach((o, k) => { if (o.i === i) G[k] *= floor / e; }); else G[best] = floor; } }
+          if (e < floor && best >= 0) { G[best] += floor - e; } }
         const gm = Math.max(...G); at.forEach((o, k) => { if (G[k] > gm * 0.003) notes.push({i: o.i, q: o.q, m: o.m, w: o.w, b: S.m, s: S.s, L: E.e - S.s, g: G[k], si, se: e, last: E.last}); });
       }
     });
@@ -672,6 +672,12 @@ const ORCH = (() => {
     }
     return [L, R];
   }
+  // 리허설에서 깎인 악기도 최소 몫은 지킨다: 그 악기가 내는 가장 센 음을 채운다
+  function keepShare({notes, strokes}) {
+    const by = strokes.map(() => ({}));
+    for (const n of notes) { const o = by[n.si], a = o[n.i] || (o[n.i] = {e: 0, top: n}); a.e += n.g; if (n.g > a.top.g) a.top = n; }
+    by.forEach((o, si) => { for (const i in o) { const min = strokes[si].p * (OPT.min[INST[i].id] || OPT.min.all); if (o[i].e < min) o[i].top.g += min - o[i].e; } });
+  }
   // 리허설: 타마다 완성된 소리의 배음 세기를 재서 목표와 다른 만큼 악기 세기를 고친다
   function rehearse(score) {
     const {notes, strokes} = score, [YL, YR] = renderNotes(score), W = 882, win = Float64Array.from({length: W}, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / W));
@@ -684,6 +690,7 @@ const ORCH = (() => {
       return M.map((v, h) => Math.max(0.15, Math.min(6, (S.T[h] + tm * 1e-3) / (v / c + tm * 1e-3))));
     });
     for (const n of notes) { let s = 0, w = 0; for (let j = n.si; j <= n.se; j++) { const q = Q[j]; for (let h = n.q - 1; h < Math.min(q.length, n.w.length); h += n.q) { s += n.w[h] * Math.log(q[h]); w += n.w[h]; } } if (w) n.g *= Math.exp(OPT.fix * s / w); }
+    keepShare(score);
   }
   // 공연장 울림: 초기 반사 몇 개 + 1.4초 잔향 (좌우가 서로 다르다)
   let HALL = null;
