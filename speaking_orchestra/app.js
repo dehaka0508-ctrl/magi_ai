@@ -46,7 +46,7 @@
     const u = new Uint8Array(n); let o = 0; for (const p of parts) { u.set(p, o); o += p.length; } return u;
   }
   async function loadAll() {
-    const TOTAL = 16332395; let got = 0; const on = n => { got += n; setBtn('load', Math.min(99, Math.round(100 * got / TOTAL)) + '%'); };
+    const TOTAL = 15680117; let got = 0; const on = n => { got += n; setBtn('load', Math.min(99, Math.round(100 * got / TOTAL)) + '%'); };
     setBtn('load', '0%');
     try {
       const [meta, net] = await Promise.all(['inst/instruments.json', 'prosody.json'].map(async u => { const r = await fetch(u); if (!r.ok) throw new Error(u); return r.json(); })), ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, SR, SR), pcm = {};
@@ -99,7 +99,7 @@
   const showMute = () => { $('all').hidden = !muted.size; $('all').textContent = `쉬는 악기 ${muted.size} · 모두 켜기`; nameBtns.forEach(b => { const off = muted.has(b.dataset.id); b.setAttribute('aria-pressed', String(!off)); b.title = off ? '눌러서 다시 넣기' : '눌러서 쉬게 하기'; }); };
   $('names').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return; const id = b.dataset.id;
-    if (muted.has(id)) muted.delete(id); else { const left = INST.filter(I => !muted.has(I.id) && I.id !== id); if (!left.some(I => !I.decay)) { toast('관악기나 현악기가 하나는 있어야 해요'); return; } muted.add(id); }
+    if (muted.has(id)) muted.delete(id); else { const left = INST.filter(I => !muted.has(I.id) && I.id !== id); if (!left.length) { toast('악기가 하나는 있어야 해요'); return; } muted.add(id); }
     const ko = INST.find(I => I.id === id).ko; toast(muted.has(id) ? ko + ' 쉼 · 다시 누르면 연주해요' : ko + ' 다시 연주해요'); remute();
   });
   const remute = () => { showMute(); if (playing || preparing) stop(); if (ready) request().catch(() => {}); };
@@ -112,13 +112,13 @@
     preparing = true; setBtn('prep'); let r;
     try { r = await request(); while (r.key !== keyNow()) r = await request(); } catch (e) { preparing = false; setBtn('play'); toast('연주를 만들지 못했어요'); return; }
     if (!preparing) return; preparing = false; if (!r.notes.length) { setBtn('play'); toast('읽을 글자가 없어요'); return; }
-    const buf = actx.createBuffer(1, r.audio.length, SR); buf.getChannelData(0).set(r.audio); src = actx.createBufferSource(); src.buffer = buf; src.connect(actx.destination);
+    const buf = actx.createBuffer(2, r.audio[0].length, SR); r.audio.forEach((a, c) => buf.getChannelData(c).set(a)); src = actx.createBufferSource(); src.buffer = buf; src.connect(actx.destination);
     startAt = actx.currentTime + LEAD; src.start(startAt); src.onended = stop; playing = true; setBtn('stop'); requestAnimationFrame(loop);
   }
   function loop() { if (!playing) return; draw(actx.currentTime - startAt - (actx.outputLatency || 0)); requestAnimationFrame(loop); }
 
   // ======================= MP3 내보내기 =======================
-  // 연주에 쓰는 소리(r.audio, 44.1kHz 모노)를 그대로 LAME(lamejs, LGPL)로 128kbps MP3로 만든다. 인코더는 처음 누를 때만 불러옴.
+  // 연주에 쓰는 소리(r.audio, 44.1kHz 좌우 입체음)를 그대로 LAME(lamejs, LGPL)로 192kbps MP3로 만든다. 인코더는 처음 누를 때만 불러옴.
   const dlBtn = document.getElementById('dl');
   let lameP = null, dlBusy = false;
   const loadLame = () => lameP || (lameP = new Promise((ok, no) => {
@@ -128,13 +128,12 @@
     document.head.appendChild(s);
   }));
   const dlCapP = (window.claude && typeof window.claude.use === 'function') ? Promise.resolve(window.claude.use('downloads')).catch(() => null) : Promise.resolve(null);
-  function encodeMp3(lame, x) {
-    const enc = new lame.Mp3Encoder(1, SR, 128), out = [], B = 1152;
+  function encodeMp3(lame, chs) {
+    const enc = new lame.Mp3Encoder(2, SR, 192), out = [], B = 1152, N = chs[0].length;
     const push = m => { if (m.length) out.push(new Uint8Array(m.buffer.slice(m.byteOffset, m.byteOffset + m.byteLength))); };
-    for (let i = 0; i < x.length; i += B) {
-      const n = Math.min(B, x.length - i), b = new Int16Array(n);
-      for (let k = 0; k < n; k++) { const v = Math.max(-1, Math.min(1, x[i + k])); b[k] = v < 0 ? v * 32768 : v * 32767; }
-      push(enc.encodeBuffer(b));
+    for (let i = 0; i < N; i += B) {
+      const n = Math.min(B, N - i), [l, r] = chs.map(x => { const b = new Int16Array(n); for (let k = 0; k < n; k++) { const v = Math.max(-1, Math.min(1, x[i + k])); b[k] = v < 0 ? v * 32768 : v * 32767; } return b; });
+      push(enc.encodeBuffer(l, r));
     }
     push(enc.flush());
     return new Blob(out, {type: 'audio/mpeg'});
@@ -178,7 +177,7 @@
     try {
       const lp = loadLame();
       let r = await request(); while (r.key !== keyNow()) r = await request();
-      if (!r.audio || !r.audio.length || (r.notes && !r.notes.length)) { toast('내보낼 소리가 없어요'); return; }
+      if (!r.audio || !r.audio[0].length || (r.notes && !r.notes.length)) { toast('내보낼 소리가 없어요'); return; }
       const lame = await lp;
       await new Promise(res => setTimeout(res, 30));                          // 도는 표시가 먼저 보이게
       const how = await saveMp3(encodeMp3(lame, r.audio), '말하는오케스트라_' + (fileSafe(textNow()) || '소리'));
