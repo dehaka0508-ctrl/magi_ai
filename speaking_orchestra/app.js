@@ -101,9 +101,24 @@
   const TAGS = INST.flatMap((I, i) => Array.from({length: hall && I.fam === 'string' ? I.voices || 1 : 1}, (_, n) => ({I, i, n})));
   $('names').innerHTML = TAGS.map(({I, n}) => `<button type="button" data-id="${I.id}" data-n="${n}"${n ? ' tabindex="-1" aria-hidden="true"' : ''}><i></i><span>${I.ko}</span></button>`).join('');
   const bars = [...document.querySelectorAll('#names i')], nameBtns = [...document.querySelectorAll('#names button')];
-  const showMute = () => { $('all').hidden = !muted.size; $('all').textContent = `쉬는 악기 ${muted.size} · 모두 켜기`; nameBtns.forEach(b => { const off = muted.has(b.dataset.id); b.setAttribute('aria-pressed', String(!off)); b.title = off ? '눌러서 다시 넣기' : '눌러서 쉬게 하기'; }); };
+  // 악기 메뉴: 체크하면 연주하고 풀면 쉰다. 맨 위 칸은 한꺼번에
+  const FAMKO = {wood: '목관', brass: '금관', perc: '타악기와 건반', string: '현악기'}, box = f => `<fieldset data-fam="${f}" aria-label="${FAMKO[f]}">${INST.filter(I => I.fam === f).map(I => `<label><input type="checkbox" value="${I.id}" checked>${I.ko}</label>`).join('')}</fieldset>`;
+  $('parts').innerHTML = `<label class="whole"><input type="checkbox" checked>모든 악기</label><div>${box('wood')}${box('string')}</div><div>${box('brass')}${box('perc')}</div>`;
+  const whole = $('parts').querySelector('.whole input'), boxes = [...$('parts').querySelectorAll('fieldset input')];
+  const silent = () => muted.size === INST.length;
+  const showMute = () => {
+    boxes.forEach(b => { b.checked = !muted.has(b.value); }); whole.checked = !muted.size; whole.indeterminate = muted.size > 0 && !silent();
+    $('menu').firstElementChild.textContent = muted.size ? `악기 ${INST.length - muted.size}/${INST.length}` : '악기';
+    nameBtns.forEach(b => { const off = muted.has(b.dataset.id); b.setAttribute('aria-pressed', String(!off)); b.title = off ? '눌러서 다시 넣기' : '눌러서 쉬게 하기'; });
+  };
+  const openMenu = on => { $('parts').hidden = !on; $('menu').setAttribute('aria-expanded', String(on)); };
+  $('menu').addEventListener('click', () => openMenu($('parts').hidden));
+  $('parts').addEventListener('change', e => { const b = e.target; if (b === whole) { muted.clear(); if (!b.checked) INST.forEach(I => muted.add(I.id)); } else if (b.checked) muted.delete(b.value); else muted.add(b.value); remute(); });
+  // 메뉴 밖을 누르면 닫는다. 무대를 눌렀을 때는 닫기만 하고 연주자는 건드리지 않는다
+  document.addEventListener('click', e => { if ($('parts').hidden || e.target.closest('#parts,#menu')) return; openMenu(false); if (e.target.closest('#hall')) { e.stopPropagation(); e.preventDefault(); } }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('parts').hidden) { openMenu(false); $('menu').focus(); } });
   function toggle(id) {
-    if (muted.has(id)) muted.delete(id); else { const left = INST.filter(I => !muted.has(I.id) && I.id !== id); if (!left.length) { toast('악기가 하나는 있어야 해요'); return; } muted.add(id); }
+    if (muted.has(id)) muted.delete(id); else muted.add(id);
     const ko = INST.find(I => I.id === id).ko; toast(muted.has(id) ? ko + ' 쉼 · 다시 누르면 연주해요' : ko + ' 다시 연주해요'); remute();
   }
   $('names').addEventListener('click', e => { const b = e.target.closest('button'); if (b) toggle(b.dataset.id); });
@@ -128,13 +143,12 @@
     }
     for (const t of T) t.b.style.translate = `${Math.round(t.x)}px ${Math.round(t.y)}px`;
   }
-  const remute = () => { showMute(); if (playing || preparing) stop(); if (ready) request().catch(() => {}); };
-  $('all').addEventListener('click', () => { muted.clear(); toast('서른 명이 모두 연주해요'); remute(); });
+  let later; const remute = () => { showMute(); if (playing || preparing) stop(); clearTimeout(later); later = setTimeout(() => { if (ready && !silent()) request().catch(() => {}); }, 300); };
 
   // ======================= 재생 =======================
   function stop() { if (src) { src.onended = null; try { src.stop(); } catch (e) {} src = null; } playing = preparing = false; setBtn('play'); draw(0); }
   async function play() {
-    actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); if (!ready) return;
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); if (!ready) return; if (silent()) { toast('악기를 하나 이상 켜 주세요'); return; }
     preparing = true; setBtn('prep'); let r;
     try { r = await request(); while (r.key !== keyNow()) r = await request(); } catch (e) { preparing = false; setBtn('play'); toast('연주를 만들지 못했어요'); return; }
     if (!preparing) return; preparing = false; if (!r.notes.length) { setBtn('play'); toast('읽을 글자가 없어요'); return; }
@@ -200,6 +214,7 @@
   const fileSafe = s => s.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 24).replace(/^[_.]+|[_.]+$/g, '');
   dlBtn.addEventListener('click', async () => {
     if (!ready || dlBusy) return;
+    if (silent()) { toast('악기를 하나 이상 켜 주세요'); return; }
     
     dlBusy = true; dlBtn.classList.add('wait'); dlBtn.setAttribute('aria-busy', 'true');
     try {
@@ -217,7 +232,7 @@
 
   // ======================= 입력 =======================
   function sizeUp() { const n = [...input.value].length; $('count').textContent = n + '/' + MAXLEN; $('count').classList.toggle('full', n >= MAXLEN); input.style.height = '52px'; input.style.height = Math.min(104, Math.max(52, input.scrollHeight)) + 'px'; }
-  let deb; input.addEventListener('input', () => { sizeUp(); if (playing || preparing) stop(); clearTimeout(deb); deb = setTimeout(() => { if (ready) request().catch(() => {}); }, 350); });
+  let deb; input.addEventListener('input', () => { sizeUp(); if (playing || preparing) stop(); clearTimeout(deb); deb = setTimeout(() => { if (ready && !silent()) request().catch(() => {}); }, 350); });
   $('form').addEventListener('submit', e => { e.preventDefault(); if (playing || preparing) stop(); else play(); });
   const ro = new ResizeObserver(() => { sizeUp(); resize(); if (!playing) draw(0); if (hall) { Stage3D.resize(); placeNames(); if (!playing) Stage3D.frame(0, false); } }); ro.observe(stage); ro.observe($('hall'));
   const recolor = () => { colors(); if (!playing) draw(0); };

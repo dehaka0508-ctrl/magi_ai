@@ -12,10 +12,18 @@
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
 body{margin:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--field);color:var(--ink);font:16px/1.5 "IBM Plex Sans KR",system-ui,sans-serif;overflow:hidden}
-header{display:flex;align-items:baseline;gap:4px 16px;flex-wrap:wrap;padding:12px 16px 10px}
+header{position:relative;padding-right:150px!important;display:flex;align-items:baseline;gap:4px 16px;flex-wrap:wrap;padding:12px 16px 10px}
 h1{margin:0;font:400 clamp(27px,4.6vw,42px)/1.1 "Gowun Dodum","IBM Plex Sans KR",sans-serif}
 header p{margin:0;font-size:14px}
-#all{margin-left:auto;align-self:center;height:44px;margin-block:-8px;padding:0 14px;border:0;background:var(--btn);color:var(--btnink);font:600 14px/1 "IBM Plex Sans KR",system-ui,sans-serif;cursor:pointer;white-space:nowrap}#all[hidden]{display:none}
+#menu{position:absolute;right:16px;top:50%;translate:0 -50%;height:44px;padding:0 14px;border:0;background:var(--btn);color:var(--btnink);font:600 15px/1 "IBM Plex Sans KR",system-ui,sans-serif;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:8px}
+#menu svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:rotate .15s}#menu[aria-expanded=true] svg{rotate:180deg}
+/* 악기 메뉴: 넓으면 네 줄, 좁으면 두 줄 */
+#parts{--r:34px;position:absolute;right:0;top:0;z-index:3;max-width:100%;max-height:100%;overflow:auto;overscroll-behavior:contain;padding:8px 16px 14px;background:var(--paper);box-shadow:0 10px 28px rgb(0 0 0/.3);display:grid;grid-template-columns:repeat(4,auto);column-gap:26px;align-items:start}#parts[hidden]{display:none}
+#parts>div{display:contents}#parts fieldset{border:0;margin:0;padding:0}#parts [data-fam=wood]{order:1}#parts [data-fam=brass]{order:2}#parts [data-fam=perc]{order:3}#parts [data-fam=string]{order:4}
+#parts label{display:flex;align-items:center;gap:9px;min-height:var(--r);font-size:15px;line-height:1.2;white-space:nowrap;cursor:pointer}
+#parts .whole{grid-column:1/-1;font-weight:600;border-bottom:1px solid var(--line);margin-bottom:5px}
+#parts input{flex:none;width:19px;height:19px;margin:0;accent-color:var(--c,var(--ink));cursor:pointer}
+[data-fam=wood]{--c:light-dark(#0f8f7e,#35b7a4)}[data-fam=brass]{--c:light-dark(#2c60d6,#7ba6ff)}[data-fam=perc]{--c:light-dark(#8c49d1,#c79bf2)}[data-fam=string]{--c:light-dark(#c63a1c,#ff7657)}
 main{position:relative;background:var(--paper);display:grid;grid-template-rows:clamp(112px,23%,168px) minmax(0,1fr)}
 #stage{position:relative;overflow:hidden}
 #score,#hall3d{position:absolute;inset:0;width:100%;height:100%}
@@ -33,7 +41,7 @@ body:not(.flat) #names button[aria-pressed=false]{color:rgb(255 255 255/.6)}
 .flat main{grid-template:minmax(0,1fr)/auto minmax(0,1fr)}.flat #hall{display:contents}.flat #hall3d{display:none}
 .flat #names{order:-1;display:grid;grid-template-rows:repeat(24,minmax(0,1fr));width:clamp(98px,15vw,148px);padding:8px 0 54px 4px}
 .flat #names button{position:relative;background:none;font-size:clamp(13px,1.7vw,16px);text-align:right;padding:0 10px 0 2px}.flat #names i{transform-origin:right}
-button:focus-visible,textarea:focus-visible{outline:3px solid var(--hit);outline-offset:-2px}
+button:focus-visible,textarea:focus-visible,#parts input:focus-visible{outline:3px solid var(--hit);outline-offset:-2px}
 #stage{position:relative}
 #score{position:absolute;inset:0;width:100%;height:100%}
 #toast{position:absolute;right:16px;top:12px;z-index:2;background:var(--ink);color:var(--paper);padding:8px 14px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
@@ -51,17 +59,19 @@ form button:disabled{opacity:.55;cursor:default}
 #play svg{width:14px;height:14px;fill:currentColor}
 .wait svg{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}
 footer{position:absolute;right:0;bottom:0;padding:2px 10px;background:var(--paper);white-space:nowrap;font-size:13px;color:var(--soft)}footer a{color:inherit}.pf::before{content:"· "}
-@media(max-width:560px){header p{display:none}#play{min-width:88px;padding:0 12px}form{gap:8px;padding:10px 12px 12px}body:not(.flat) #names button{font-size:9.5px;padding:1px 2px 0}footer{padding:1px 6px;font-size:10px;line-height:1.35;text-align:right}footer span{display:block}.pf::before{content:none}}
+@media(max-width:620px){#parts{--r:clamp(28px,calc((100dvh - 235px)/14),38px);grid-template-columns:auto auto;column-gap:22px;padding:4px 16px 8px}#parts>div{display:grid;row-gap:6px}}
+@media(max-width:560px){header{padding-right:122px!important}header h1{white-space:nowrap;font-size:min(27px,7.3vw)}header p{display:none}#menu{right:12px;padding:0 10px;font-size:14px;gap:6px}#play{min-width:88px;padding:0 12px}form{gap:8px;padding:10px 12px 12px}body:not(.flat) #names button{font-size:9.5px;padding:1px 2px 0}footer{padding:1px 6px;font-size:10px;line-height:1.35;text-align:right}footer span{display:block}.pf::before{content:none}}
 /* 가로로 눕힌 휴대폰: 총보와 무대를 나란히 */
-@media(max-height:520px) and (min-width:561px){header{padding:6px 16px 5px}header h1{font-size:24px}header p{display:none}#all{height:36px}body:not(.flat) main{grid-template:minmax(0,1fr)/minmax(0,3fr) minmax(0,7fr)}form{padding:6px 16px 8px}textarea{max-height:52px}body:not(.flat) #names button{font-size:9px;padding:1px 1.5px 0}}
+@media(max-height:520px) and (min-width:561px){header{padding:6px 16px 5px}header h1{font-size:24px}header p{display:none}#menu{height:36px}#parts{--r:clamp(26px,calc((100dvh - 165px)/9),32px);padding:4px 16px 6px}#parts .whole{margin-bottom:2px}body:not(.flat) main{grid-template:minmax(0,1fr)/minmax(0,3fr) minmax(0,7fr)}form{padding:6px 16px 8px}textarea{max-height:52px}body:not(.flat) #names button{font-size:9px;padding:1px 1.5px 0}}
 @media(prefers-reduced-motion:reduce){.wait svg{animation:none}#toast{transition:none}}
 </style>
 </head>
 <body>
-<header><h1>말하는 오케스트라</h1><p>연주자 30명이 저마다 다른 음을 맡고, 모두 합쳐지면 말소리가 됩니다. 연주자를 누르면 그 악기가 쉽니다.</p><button type="button" id="all" hidden></button></header>
+<header><h1>말하는 오케스트라</h1><p>연주자 30명이 저마다 다른 음을 맡고, 모두 합쳐지면 말소리가 됩니다. 악기 메뉴에서 켜고 끌 수 있어요.</p><button type="button" id="menu" aria-expanded="false" aria-controls="parts"><span>악기</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></button></header>
 <main>
+  <div id="parts" role="group" aria-label="악기 켜고 끄기" hidden></div>
   <div id="stage"><canvas id="score" role="img" aria-label="지금 연주하는 총보: 위에서부터 목관, 금관, 타악기와 건반, 현악기"></canvas></div>
-  <div id="hall"><canvas id="hall3d" role="img" aria-label="지휘자를 반원으로 둘러싼 동그란 연주자들. 왼쪽 앞은 제1·제2바이올린, 오른쪽 앞은 비올라와 첼로, 가운데는 목관, 뒤는 금관, 오른쪽 뒤는 타악기"></canvas><div id="names" role="group" aria-label="악기 켜고 끄기"></div></div>
+  <div id="hall"><canvas id="hall3d" role="img" aria-label="지휘자를 반원으로 둘러싼 동그란 연주자들. 왼쪽 앞은 제1·제2바이올린, 오른쪽 앞은 비올라와 첼로, 가운데는 목관, 뒤는 금관, 오른쪽 뒤는 타악기"></canvas><div id="names" role="group" aria-label="연주자"></div></div>
   <div id="toast" role="status"></div>
   <footer><span>음원 <a href="https://github.com/sgossner/VSCO-2-CE" target="_blank" rel="noopener">VSCO 2 CE</a> · <a href="https://github.com/peastman/sso" target="_blank" rel="noopener">Sonatina</a> (CC Sampling+)</span> <span class="pf">피아노 <a href="https://github.com/nbrosowsky/tonejs-instruments" target="_blank" rel="noopener">tonejs-instruments</a> (CC BY 3.0)</span></footer>
 </main>
