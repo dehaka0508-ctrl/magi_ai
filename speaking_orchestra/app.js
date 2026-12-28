@@ -5,7 +5,7 @@
   const MAXLEN = 300, LEAD = 0.25;
   const hall = typeof THREE !== 'undefined' && typeof Stage3D !== 'undefined' && Stage3D.init($('hall3d')); if (!hall) document.body.classList.add('flat');
   let ready = false, playing = false, preparing = false, actx = null, src = null, startAt = 0, perf = null;
-  const muted = new Set(); try { localStorage.removeItem('orch-mute'); } catch (e) {}      // 쉬는 악기는 저장하지 않는다: 새로 열면 늘 14개 모두 연주
+  const muted = new Set(); try { localStorage.removeItem('orch-mute'); } catch (e) {}      // 쉬는 악기는 저장하지 않는다: 새로 열면 늘 모두 연주
 
   function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('show'), 2500); }
   function setBtn(s, label) {
@@ -47,7 +47,7 @@
     const u = new Uint8Array(n); let o = 0; for (const p of parts) { u.set(p, o); o += p.length; } return u;
   }
   async function loadAll() {
-    const TOTAL = 15680117; let got = 0; const on = n => { got += n; setBtn('load', Math.min(99, Math.round(100 * got / TOTAL)) + '%'); };
+    const TOTAL = 16485615; let got = 0; const on = n => { got += n; setBtn('load', Math.min(99, Math.round(100 * got / TOTAL)) + '%'); };
     setBtn('load', '0%');
     try {
       const [meta, net] = await Promise.all(['inst/instruments.json', 'prosody.json'].map(async u => { const r = await fetch(u); if (!r.ok) throw new Error(u); return r.json(); })), ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, SR, SR), pcm = {};
@@ -55,7 +55,7 @@
         const bin = atob(new TextDecoder().decode(await bytes('korean_syllables2.b64.txt', on)).trim()), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
         return new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
       })();
-      await Promise.all(INST.map(async I => { const u = await bytes('inst/' + I.id + '.mp3', on); pcm[I.id] = (await new Promise((a, b) => { const p = ctx.decodeAudioData(u.buffer, a, b); if (p && p.then) p.then(a, b); })).getChannelData(0).slice(); }));
+      await Promise.all([...new Set(INST.map(I => I.src || I.id))].map(async id => { const u = await bytes('inst/' + id + '.mp3', on); pcm[id] = (await new Promise((a, b) => { const p = ctx.decodeAudioData(u.buffer, a, b); if (p && p.then) p.then(a, b); })).getChannelData(0).slice(); }));
       keep = {db: await db, meta, pcm, net};
       if (worker) { worker.postMessage({type: 'db', buf: keep.db}); worker.postMessage({type: 'inst', meta, pcm}); worker.postMessage({type: 'prosody', net}); } else { ORCH.loadDB(keep.db); ORCH.setInstruments(meta, pcm); ORCH.setProsody(net); }
       ready = true; setBtn('play'); $('dl').disabled = false; request().catch(() => {});
@@ -64,7 +64,7 @@
 
   // ======================= 총보 =======================
   let W = 0, H = 0, C = {};
-  const FAM = [[0, 4], [4, 8], [8, 10], [10, 14]], PADT = 8, PADB = hall ? 28 : 54, HUE = {wood: ['#0f8f7e', '#35b7a4'], brass: ['#2c60d6', '#7ba6ff'], harp: ['#8c49d1', '#c79bf2'], string: ['#c63a1c', '#ff7657']};   // 음표 색 = 연주자 색 (밝은 화면, 어두운 화면)
+  const FAM = INST.reduce((L, I, i) => { if (!i || INST[i - 1].fam !== I.fam) L.push([i, i + 1]); else L[L.length - 1][1] = i + 1; return L; }, []), PADT = 8, PADB = hall ? 28 : 54, HUE = {wood: ['#0f8f7e', '#35b7a4'], brass: ['#2c60d6', '#7ba6ff'], perc: ['#8c49d1', '#c79bf2'], string: ['#c63a1c', '#ff7657']};   // 음표 색 = 연주자 색 (밝은 화면, 어두운 화면)
   const colors = () => { const p = document.createElement('i'); stage.append(p); for (const k of ['paper', 'ink', 'soft', 'line', 'hit', 'field']) { p.style.color = `var(--${k})`; C[k] = getComputedStyle(p).color; } p.remove(); C.dark = getComputedStyle(document.documentElement).colorScheme === 'dark' || (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches); if (hall) Stage3D.theme(C.dark); };
   function resize() { const d = Math.min(3, devicePixelRatio || 1); W = stage.clientWidth; H = stage.clientHeight; canvas.width = W * d; canvas.height = H * d; g.setTransform(d, 0, 0, d, 0, 0); colors(); }
   const levels = new Float32Array(INST.length);
@@ -84,7 +84,7 @@
         if (n.t > t1) break; if (n.t + n.d < t0) continue;
         const I = INST[n.i], c = PADT + rh * (n.i + 0.5), y = c + (0.5 - (n.m - I.lo) / (I.hi - I.lo)) * (hall ? rh * 0.8 : Math.min(rh * 0.86, gap * 7)), x = X(n.t), x2 = X(n.t + n.d), live = playing && now >= n.t && now < n.t + n.d;
         if (live) levels[n.i] = Math.max(levels[n.i], n.pl ? n.v * Math.max(0, 1 - (now - n.t) * 3) : n.v);
-        g.strokeStyle = g.fillStyle = live ? C.hit : hall ? (HUE[I.fam] || HUE.harp)[+C.dark] : C.ink; const r = gap2 * (0.5 + 0.42 * n.v);
+        g.strokeStyle = g.fillStyle = live ? C.hit : hall ? HUE[I.fam][+C.dark] : C.ink; const r = gap2 * (0.5 + 0.42 * n.v);
         if (n.air) { g.lineWidth = 1.3; g.beginPath(); g.moveTo(x - r, y - r); g.lineTo(x + r, y + r); g.moveTo(x + r, y - r); g.lineTo(x - r, y + r); for (let q = x + r + 2; q < x2; q += 4) { g.moveTo(q, y - 1); g.lineTo(q + 2, y + 1); } g.stroke(); continue; }
         g.beginPath(); g.ellipse(x + r, y, r * 1.25, r * 0.92, -0.35, 0, 7); g.fill();
         if (!n.pl) { g.globalAlpha = live ? 0.9 : 0.42; g.lineWidth = 0.8 + 2.4 * n.v; g.beginPath(); g.moveTo(x + r, y); g.lineTo(Math.max(x + r, x2 - 1), y); g.stroke(); g.globalAlpha = 1; }
@@ -97,7 +97,7 @@
     g.strokeStyle = C.hit; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x0, PADT); g.lineTo(x0, H - PADB - 6); g.stroke();
     bars.forEach((b, i) => { b.style.transform = `scaleX(${levels[i].toFixed(3)})`; });
   }
-  $('names').innerHTML = INST.map(I => `<button type="button" data-id="${I.id}"><i></i><span>${I.ko}</span></button>`).join('');
+  $('names').innerHTML = INST.map(I => `<button type="button" data-id="${I.id}"><i></i><span>${I.short ? `<b>${I.ko}</b><b>${I.short}</b>` : I.ko}</span></button>`).join('');
   const bars = [...document.querySelectorAll('#names i')], nameBtns = [...document.querySelectorAll('#names button')];
   const showMute = () => { $('all').hidden = !muted.size; $('all').textContent = `쉬는 악기 ${muted.size} · 모두 켜기`; nameBtns.forEach(b => { const off = muted.has(b.dataset.id); b.setAttribute('aria-pressed', String(!off)); b.title = off ? '눌러서 다시 넣기' : '눌러서 쉬게 하기'; }); };
   function toggle(id) {
@@ -109,17 +109,19 @@
     Stage3D.setMuted(muted); const at = e => { const r = $('hall3d').getBoundingClientRect(); return Stage3D.pick(e.clientX - r.left, e.clientY - r.top); };
     $('hall3d').addEventListener('click', e => { const id = at(e); if (id) toggle(id); }); $('hall3d').addEventListener('pointermove', e => { if (e.pointerType === 'mouse') $('hall3d').style.cursor = at(e) ? 'pointer' : ''; });
   }
-  // 이름표를 연주자 발치에 놓고, 서로 겹치면 아래로 비킨다
+  // 이름표를 연주자 발치에 놓는다. 다른 이름표나 얼굴에 걸리면 가장 가까운 빈자리로 비킨다
+  const NUDGE = []; for (let dy = -40; dy <= 60; dy += 4) for (let dx = -48; dx <= 48; dx += 6) NUDGE.push([dx, dy, Math.hypot(dx * 0.9, dy < 0 ? dy * 1.5 : dy)]); NUDGE.sort((a, b) => a[2] - b[2]);
   function placeNames() {
-    if (!hall) return; const w = $('hall').clientWidth, h = $('hall').clientHeight, done = [];
+    if (!hall) return; const w = $('hall').clientWidth, h = $('hall').clientHeight, foot = document.querySelector('footer'), done = [{x: w - foot.offsetWidth, y: h - foot.offsetHeight, w: foot.offsetWidth, h: foot.offsetHeight}], faces = Stage3D.faces();
     for (const s of Stage3D.spots().sort((a, b) => a.y - b.y)) {
-      const b = nameBtns.find(b => b.dataset.id === s.id), bw = b.offsetWidth, bh = b.offsetHeight; let x = Math.max(4, Math.min(w - bw - 4, s.x - bw / 2)), y = Math.min(h - bh - 26, s.y - bh / 2);
-      for (let k = 0; k < 6; k++) { const o = done.find(o => x < o.x + o.w + 2 && x + bw + 2 > o.x && y < o.y + o.h + 2 && y + bh + 2 > o.y); if (!o) break; y = o.y + o.h + 3; }
-      done.push({x, y, w: bw, h: bh}); b.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
+      const b = nameBtns.find(b => b.dataset.id === s.id), bw = b.offsetWidth, bh = b.offsetHeight, at = ([dx, dy]) => [Math.max(3, Math.min(w - bw - 3, s.x - bw / 2 + dx)), Math.max(3, Math.min(h - bh - 3, s.y - bh / 2 + dy))];
+      const free = ([x, y]) => !done.some(o => x < o.x + o.w + 2 && x + bw + 2 > o.x && y < o.y + o.h + 2 && y + bh + 2 > o.y), hides = ([x, y]) => faces.reduce((n, f) => { const ox = Math.min(x + bw, f.x + f.r * 0.7) - Math.max(x, f.x - f.r * 0.7), oy = Math.min(y + bh, f.y + f.r * 0.55) - Math.max(y, f.y - f.r * 0.45); return n + (ox > 0 && oy > 0 ? ox * oy / (f.r * f.r) : 0); }, 0);
+      let best = null, bc = 1e9; for (const d of NUDGE) { if (best && d[2] >= bc) break; const p = at(d); if (!free(p)) continue; const c = d[2] + hides(p) * 170; if (c < bc) { bc = c; best = p; } }
+      const [x, y] = best || at([0, 0]); done.push({x, y, w: bw, h: bh}); b.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
     }
   }
   const remute = () => { showMute(); if (playing || preparing) stop(); if (ready) request().catch(() => {}); };
-  $('all').addEventListener('click', () => { muted.clear(); toast('악기 14대가 모두 연주해요'); remute(); });
+  $('all').addEventListener('click', () => { muted.clear(); toast('서른 명이 모두 연주해요'); remute(); });
 
   // ======================= 재생 =======================
   function stop() { if (src) { src.onended = null; try { src.stop(); } catch (e) {} src = null; } playing = preparing = false; setBtn('play'); draw(0); }

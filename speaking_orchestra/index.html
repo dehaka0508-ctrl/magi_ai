@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>말하는 오케스트라</title>
-<meta name="claude:search" content="한국어 문장을 적으면 바이올린부터 피아노까지 14대 관현악기가 저마다 다른 음을 연주해 합쳐서 사람 말소리를 흉내 내는 악기 장난감. 재생하면 동그란 3D 연주자들이 지휘자를 반원으로 둘러싸고 각자 악기를 연주한다. 위로는 총보가 흐르고, 연주자를 눌러 쉬게 할 수 있으며 MP3로 저장한다. 노란 공연장 화면. 말하는 악기, talking orchestra, 3D orchestra stage.">
+<meta name="claude:search" content="한국어 문장을 적으면 바이올린부터 팀파니까지 연주자 30명의 관현악단이 저마다 다른 음을 연주해 합쳐서 사람 말소리를 흉내 내는 악기 장난감. 재생하면 동그란 3D 연주자들이 지휘자를 반원으로 둘러싸고 각자 악기를 연주한다. 위로는 총보가 흐르고, 연주자를 눌러 쉬게 할 수 있으며 MP3로 저장한다. 노란 공연장 화면. 말하는 악기, talking orchestra, 3D orchestra stage.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600&family=Gowun+Dodum&display=swap">
 <style>
@@ -23,11 +23,11 @@ main{position:relative;background:var(--paper);display:grid;grid-template-rows:c
 #hall3d{touch-action:manipulation}
 #names button{position:absolute;left:0;top:0;border:0;background:var(--paper);color:var(--ink);font:400 14.5px/1 "Gowun Dodum","IBM Plex Sans KR",sans-serif;padding:5px 7px 4px;cursor:pointer;overflow:hidden;white-space:nowrap}
 #names button i{position:absolute;inset:0;background:var(--glow);transform:scaleX(0);transform-origin:left}
-#names button span{position:relative}
+#names button span{position:relative}#names b{font-weight:400}#names b+b{display:none}
 #names button[aria-pressed=false]{color:var(--soft);text-decoration:line-through}
 /* 3D를 못 그리는 기기: 총보만 크게 */
 .flat main{grid-template:minmax(0,1fr)/auto minmax(0,1fr)}.flat #hall{display:contents}.flat #hall3d{display:none}
-.flat #names{order:-1;display:grid;grid-template-rows:repeat(14,minmax(0,1fr));width:clamp(98px,15vw,148px);padding:8px 0 54px 4px}
+.flat #names{order:-1;display:grid;grid-template-rows:repeat(24,minmax(0,1fr));width:clamp(98px,15vw,148px);padding:8px 0 54px 4px}
 .flat #names button{position:relative;background:none;font-size:clamp(13px,1.7vw,16px);text-align:right;padding:0 10px 0 2px}.flat #names i{transform-origin:right}
 button:focus-visible,textarea:focus-visible{outline:3px solid var(--hit);outline-offset:-2px}
 #stage{position:relative}
@@ -46,20 +46,21 @@ form button:disabled{opacity:.55;cursor:default}
 #dl svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #play svg{width:14px;height:14px;fill:currentColor}
 .wait svg{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}
-footer{position:absolute;right:0;bottom:0;padding:2px 10px;background:var(--paper);white-space:nowrap;font-size:13px;color:var(--soft)}footer a{color:inherit}
-@media(max-width:560px){header p{display:none}#play{min-width:88px;padding:0 12px}form{gap:8px;padding:10px 12px 12px}#names button{font-size:13px;padding:3px 4px 2px}footer{padding:1px 6px}}
+footer{position:absolute;right:0;bottom:0;padding:2px 10px;background:var(--paper);white-space:nowrap;font-size:13px;color:var(--soft)}footer a{color:inherit}.pf::before{content:"· "}
+@media(max-width:560px){header p{display:none}#play{min-width:88px;padding:0 12px}form{gap:8px;padding:10px 12px 12px}#names button{font-size:11.5px;padding:2px 3px 1px}footer{padding:1px 6px;font-size:11.5px;line-height:1.35;text-align:right}footer span{display:block}.pf::before{content:none}}
+@media(max-width:940px){body:not(.flat) #names b{display:none}body:not(.flat) #names b+b{display:inline}}
 /* 가로로 눕힌 휴대폰: 총보와 무대를 나란히 */
 @media(max-height:520px) and (min-width:561px){header{padding:6px 16px 5px}header h1{font-size:24px}header p{display:none}#all{height:36px}body:not(.flat) main{grid-template:minmax(0,1fr)/minmax(0,3fr) minmax(0,7fr)}form{padding:6px 16px 8px}textarea{max-height:52px}#names button{font-size:13px;padding:2px 4px 1px}}
 @media(prefers-reduced-motion:reduce){.wait svg{animation:none}#toast{transition:none}}
 </style>
 </head>
 <body>
-<header><h1>말하는 오케스트라</h1><p>악기 14대가 저마다 다른 음을 맡고, 모두 합쳐지면 말소리가 됩니다. 연주자를 누르면 그 악기가 쉽니다.</p><button type="button" id="all" hidden></button></header>
+<header><h1>말하는 오케스트라</h1><p>연주자 30명이 저마다 다른 음을 맡고, 모두 합쳐지면 말소리가 됩니다. 연주자를 누르면 그 악기가 쉽니다.</p><button type="button" id="all" hidden></button></header>
 <main>
-  <div id="stage"><canvas id="score" role="img" aria-label="지금 연주하는 총보: 위에서부터 목관, 금관, 하프와 피아노, 현악기"></canvas></div>
-  <div id="hall"><canvas id="hall3d" role="img" aria-label="지휘자를 반원으로 둘러싼 동그란 연주자들. 왼쪽 앞은 바이올린, 오른쪽 앞은 비올라와 첼로, 가운데는 목관, 뒤는 금관"></canvas><div id="names" role="group" aria-label="악기 켜고 끄기"></div></div>
+  <div id="stage"><canvas id="score" role="img" aria-label="지금 연주하는 총보: 위에서부터 목관, 금관, 타악기와 건반, 현악기"></canvas></div>
+  <div id="hall"><canvas id="hall3d" role="img" aria-label="지휘자를 반원으로 둘러싼 동그란 연주자들. 왼쪽 앞은 제1·제2바이올린, 오른쪽 앞은 비올라와 첼로, 가운데는 목관, 뒤는 금관, 오른쪽 뒤는 타악기"></canvas><div id="names" role="group" aria-label="악기 켜고 끄기"></div></div>
   <div id="toast" role="status"></div>
-  <footer>음원 <a href="https://github.com/sgossner/VSCO-2-CE" target="_blank" rel="noopener">VSCO 2 CE</a> · 피아노 <a href="https://github.com/nbrosowsky/tonejs-instruments" target="_blank" rel="noopener">tonejs-instruments</a> (CC BY 3.0)</footer>
+  <footer><span>음원 <a href="https://github.com/sgossner/VSCO-2-CE" target="_blank" rel="noopener">VSCO 2 CE</a> · <a href="https://github.com/peastman/sso" target="_blank" rel="noopener">Sonatina</a> (CC Sampling+)</span> <span class="pf">피아노 <a href="https://github.com/nbrosowsky/tonejs-instruments" target="_blank" rel="noopener">tonejs-instruments</a> (CC BY 3.0)</span></footer>
 </main>
 <form id="form" autocomplete="off">
   <div class="text"><textarea id="text" maxlength="300" aria-label="오케스트라가 말할 문장 (최대 300자)">안녕하세요. 저는 말하는 오케스트라입니다.</textarea><span id="count" aria-hidden="true"></span></div>
