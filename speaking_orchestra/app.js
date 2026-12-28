@@ -95,9 +95,11 @@
       g.restore();
     }
     g.strokeStyle = C.hit; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x0, PADT); g.lineTo(x0, H - PADB - 6); g.stroke();
-    bars.forEach((b, i) => { b.style.transform = `scaleX(${levels[i].toFixed(3)})`; });
+    bars.forEach((b, i) => { b.style.transform = `scaleX(${levels[TAGS[i].i].toFixed(3)})`; });
   }
-  $('names').innerHTML = INST.map(I => `<button type="button" data-id="${I.id}"><i></i><span>${I.short ? `<b>${I.ko}</b><b>${I.short}</b>` : I.ko}</span></button>`).join('');
+  // 무대에서는 연주자마다 이름표 하나, 총보만 보일 때는 파트마다 하나
+  const TAGS = INST.flatMap((I, i) => Array.from({length: hall && I.fam === 'string' ? I.voices || 1 : 1}, (_, n) => ({I, i, n})));
+  $('names').innerHTML = TAGS.map(({I, n}) => `<button type="button" data-id="${I.id}" data-n="${n}"${n ? ' tabindex="-1" aria-hidden="true"' : ''}><i></i><span>${I.ko}</span></button>`).join('');
   const bars = [...document.querySelectorAll('#names i')], nameBtns = [...document.querySelectorAll('#names button')];
   const showMute = () => { $('all').hidden = !muted.size; $('all').textContent = `쉬는 악기 ${muted.size} · 모두 켜기`; nameBtns.forEach(b => { const off = muted.has(b.dataset.id); b.setAttribute('aria-pressed', String(!off)); b.title = off ? '눌러서 다시 넣기' : '눌러서 쉬게 하기'; }); };
   function toggle(id) {
@@ -109,16 +111,22 @@
     Stage3D.setMuted(muted); const at = e => { const r = $('hall3d').getBoundingClientRect(); return Stage3D.pick(e.clientX - r.left, e.clientY - r.top); };
     $('hall3d').addEventListener('click', e => { const id = at(e); if (id) toggle(id); }); $('hall3d').addEventListener('pointermove', e => { if (e.pointerType === 'mouse') $('hall3d').style.cursor = at(e) ? 'pointer' : ''; });
   }
-  // 이름표를 연주자 발치에 놓는다. 다른 이름표나 얼굴에 걸리면 가장 가까운 빈자리로 비킨다
-  const NUDGE = []; for (let dy = -40; dy <= 60; dy += 4) for (let dx = -48; dx <= 48; dx += 6) NUDGE.push([dx, dy, Math.hypot(dx * 0.9, dy < 0 ? dy * 1.5 : dy)]); NUDGE.sort((a, b) => a[2] - b[2]);
+  // 이름표는 머리 바로 위에 띄운다. 서로 닿으면 제자리에서 조금만 비키고, 뒷사람 얼굴은 되도록 가리지 않는다
+  const NUDGE = []; for (let dy = -16; dy <= 18; dy += 2) for (let dx = -30; dx <= 30; dx += 2) NUDGE.push([dx, dy, Math.hypot(dx, dy * 1.3)]); NUDGE.sort((a, b) => a[2] - b[2]);
   function placeNames() {
-    if (!hall) return; const w = $('hall').clientWidth, h = $('hall').clientHeight, foot = document.querySelector('footer'), done = [{x: w - foot.offsetWidth, y: h - foot.offsetHeight, w: foot.offsetWidth, h: foot.offsetHeight}], faces = Stage3D.faces();
-    for (const s of Stage3D.spots().sort((a, b) => a.y - b.y)) {
-      const b = nameBtns.find(b => b.dataset.id === s.id), bw = b.offsetWidth, bh = b.offsetHeight, at = ([dx, dy]) => [Math.max(3, Math.min(w - bw - 3, s.x - bw / 2 + dx)), Math.max(3, Math.min(h - bh - 3, s.y - bh / 2 + dy))];
-      const free = ([x, y]) => !done.some(o => x < o.x + o.w + 2 && x + bw + 2 > o.x && y < o.y + o.h + 2 && y + bh + 2 > o.y), hides = ([x, y]) => faces.reduce((n, f) => { const ox = Math.min(x + bw, f.x + f.r * 0.7) - Math.max(x, f.x - f.r * 0.7), oy = Math.min(y + bh, f.y + f.r * 0.55) - Math.max(y, f.y - f.r * 0.45); return n + (ox > 0 && oy > 0 ? ox * oy / (f.r * f.r) : 0); }, 0);
-      let best = null, bc = 1e9; for (const d of NUDGE) { if (best && d[2] >= bc) break; const p = at(d); if (!free(p)) continue; const c = d[2] + hides(p) * 170; if (c < bc) { bc = c; best = p; } }
-      const [x, y] = best || at([0, 0]); done.push({x, y, w: bw, h: bh}); b.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
+    if (!hall) return; const w = $('hall').clientWidth, h = $('hall').clientHeight, foot = document.querySelector('footer'), fixed = {x: w - foot.offsetWidth, y: h - foot.offsetHeight, w: foot.offsetWidth, h: foot.offsetHeight}, faces = Stage3D.faces();
+    const T = Stage3D.spots().sort((a, b) => b.y - a.y).map(s => { const b = nameBtns.find(b => b.dataset.id === s.id && +b.dataset.n === s.n); return {s, b, w: b.offsetWidth, h: b.offsetHeight, x: null, y: 0}; });
+    for (let pass = 0; pass < 4; pass++) for (const t of T) {
+      let bc = 1e9, best = null;
+      for (const [dx, dy, d] of NUDGE) {
+        if (d >= bc) break; const x = Math.max(2, Math.min(w - t.w - 2, t.s.x - t.w / 2 + dx)), y = Math.max(2, Math.min(h - t.h - 2, t.s.y - t.h - 1 + dy)); let c = d;
+        for (const o of [fixed, ...T]) { if (o === t || o.x === null) continue; const ox = Math.min(x + t.w, o.x + o.w) - Math.max(x, o.x) + 1, oy = Math.min(y + t.h, o.y + o.h) - Math.max(y, o.y) + 1; if (ox > 0 && oy > 0) c += 60 + ox * oy; }
+        if (c < bc) for (const f of faces) { const ox = Math.min(x + t.w, f.x + f.r * 0.6) - Math.max(x, f.x - f.r * 0.6), oy = Math.min(y + t.h, f.y + f.r * 0.35) - Math.max(y, f.y - f.r * 0.35); if (ox > 0 && oy > 0) c += 40 * ox * oy / (f.r * f.r); }
+        if (c < bc) { bc = c; best = [x, y]; }
+      }
+      [t.x, t.y] = best;
     }
+    for (const t of T) t.b.style.translate = `${Math.round(t.x)}px ${Math.round(t.y)}px`;
   }
   const remute = () => { showMute(); if (playing || preparing) stop(); if (ready) request().catch(() => {}); };
   $('all').addEventListener('click', () => { muted.clear(); toast('서른 명이 모두 연주해요'); remute(); });

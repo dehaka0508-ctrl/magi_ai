@@ -128,13 +128,13 @@ const Stage3D = (() => {
       ['timpani', 0.55, -10.1], ['marimba', 3.35, -9.9], ['glockenspiel', 3.65, -4.6], ['celesta', -3.6, -6.0], ['harp', -4.0, -8.0], ['piano', -3.7, -9.9]]
   };
   function seat() {
-    for (const p of players) scene.remove(p.root); players = []; const sx = wide ? 1 : 0.72, sz = wide ? 1 : 0.9; hall.scale.set(sx, 1, sz);
+    for (const p of players) scene.remove(p.root); players = []; const sx = wide ? 1 : 0.72 * spread, sz = wide ? 1 : 0.9; hall.scale.set(sx, 1, sz);
     SEATS[wide ? 'wide' : 'tall'].forEach(([id, u, v], n) => {
-      const I = ORCH.INST.find(i => i.id === id), r = wide ? u : Math.hypot(u / sx, v / sz), a = wide ? v * Math.PI / 180 : Math.atan2(u / sx, -v / sz), B = BUILD[id](), up = B.up || (B.kind === 'mallet' ? 0.001 : 0), p = person(FAMCOL[I.fam], HAIR[(n * 5 + 1) % 6], (n * 7 + (n / 6 | 0) + 2) % 6, false, !up);
+      const I = ORCH.INST.find(i => i.id === id), r = wide ? u : Math.hypot(u / 0.72, v / sz), a = wide ? v * Math.PI / 180 : Math.atan2(u / 0.72, -v / sz), B = BUILD[id](), up = B.up || (B.kind === 'mallet' ? 0.001 : 0), p = person(FAMCOL[I.fam], HAIR[(n * 5 + 1) % 6], (n * 7 + (n / 6 | 0) + 2) % 6, false, !up);
       p.root.position.set(Math.sin(a) * r * sx, RISE(r) + 1.08 + up * 0.55, -Math.cos(a) * r * sz); p.root.rotation.y = B.side ? 1.4 : Math.atan2(-p.root.position.x, -p.root.position.z) * 0.8 + (B.yaw || 0);
       p.legs.scale.y = 1 + up * 0.62;
       p.inst = new THREE.Group(); p.inst.add(B.g); p.inst.position.copy(B.at); if (B.q) p.inst.quaternion.copy(B.q); if (B.rot) p.inst.rotation.set(...B.rot); p.q0 = p.inst.quaternion.clone(); if (B.side && !wide) { p.inst.scale.z = 0.78; p.inst.position.z = 0.2; } (B.kind === 'keys' || B.kind === 'pluck' || up !== 0 ? p.root : p.body).add(p.inst); if (B.stick) p.sticks = [0, 1].map(() => { const g = malletOf(...B.stick); p.body.add(g); return g; });
-      p.B = B; p.id = id; const nth = players.filter(o => o.id === id).length; p.first = !nth; p.line = I.fam === 'string' ? id + nth : id; p.act = 0; p.ready = 0; p.flip = n % 2 ? 0.02 : 0; scene.add(p.root); p.root.scale.setScalar(wide ? 1 : 1.02); players.push(p);
+      p.B = B; p.id = id; const nth = players.filter(o => o.id === id).length; p.line = I.fam === 'string' ? id + nth : id; p.nth = nth; p.top = [0.92, 0.76, 0.74, 0.78, 0.72, 0.84][(n * 7 + (n / 6 | 0) + 2) % 6]; p.act = 0; p.ready = 0; p.flip = n % 2 ? 0.02 : 0; scene.add(p.root); p.root.scale.setScalar(wide ? 1 : 1.02); players.push(p);
     });
   }
 
@@ -163,14 +163,14 @@ const Stage3D = (() => {
   // ---------------- 화면 맞춤: 모든 연주자와 지휘자가 들어오는 가장 가까운 거리
   const tmp = V(0, 0, 0);
   function fit() {
-    const pts = []; for (const p of players) { const {x, y, z} = p.root.position, w = p.B.wide || 0.8; for (const s of [-w, w]) pts.push([x + s, y + 0.85, z], [x + s, y - 1, z + 0.4]); if (p.id === 'tuba' || p.id === 'harp' || p.id === 'bass') pts.push([x, y + 1.25, z]); } pts.push([0, 0.1, 1.2]);
+    const pts = []; for (const p of players) { const {x, y, z} = p.root.position, w = p.B.wide || 0.8; for (const s of [-w, w]) pts.push([x + s, y + 1.12, z], [x + s, y - 1, z + 0.4]); if (p.id === 'tuba' || p.id === 'harp' || p.id === 'bass') pts.push([x, y + 1.25, z]); } pts.push([0, 0.1, 1.2]);
     const el = wide ? 0.6 : 0.62, box = d => { let l = 9, r = -9, b = 9, t = -9; cam.position.set(0, 0.8 + Math.sin(el) * d, -3.6 + Math.cos(el) * d); cam.lookAt(0, 0.8, -3.6); cam.updateMatrixWorld(); for (const q of pts) { tmp.set(...q).project(cam); l = Math.min(l, tmp.x); r = Math.max(r, tmp.x); b = Math.min(b, tmp.y); t = Math.max(t, tmp.y); } return [l, r, b, t]; };
     cam.aspect = W / H; cam.clearViewOffset(); cam.updateProjectionMatrix(); let a = 6, b = 70; for (let k = 0; k < 24; k++) { const d = (a + b) / 2, e = box(d); if (Math.max(e[1] - e[0], (e[3] - e[2]) * 1.02) > 1.94) a = d; else b = d; }
     const e = box(b), cx = (e[0] + e[1]) / 2, cy = (e[2] + e[3]) / 2; cam.setViewOffset(W, H, cx * W / 2, -cy * H / 2, W, H); cam.updateMatrixWorld();
   }
-  let ratio = 1;
+  let ratio = 1, spread = 1;      // spread: 세로 화면 좌석을 남는 폭만큼 옆으로 벌린다
   function resize() {
-    if (!R) return; W = Math.max(1, canvas.parentElement.clientWidth); H = Math.max(1, canvas.parentElement.clientHeight); const w = W / H > 1.05; if (w !== wide) { wide = w; seat(); }
+    if (!R) return; W = Math.max(1, canvas.parentElement.clientWidth); H = Math.max(1, canvas.parentElement.clientHeight); const w = W / H > 1.4, f = w ? 1 : Math.round(clamp(W / H / 0.9, 1, 1.45) * 20) / 20; if (w !== wide || f !== spread) { wide = w; spread = f; seat(); }
     R.setPixelRatio(ratio); R.setSize(W, H, false); fit();
   }
   function theme(dark) {
@@ -234,8 +234,8 @@ const Stage3D = (() => {
       const q = matchMedia('(prefers-reduced-motion: reduce)'); calm = q.matches; q.addEventListener('change', () => { calm = q.matches; }); return true;
     },
     resize, theme, setPerf, frame, setMuted: s => { muted = s; }, get calm() { return calm; },
-    // 악기 이름표 자리: 그 악기 첫 연주자의 발치 (화면 픽셀)
-    spots() { return players.filter(p => p.first).map(p => { const q = p.root.position; tmp.set(q.x, q.y - 0.95 - (p.B.up || 0) * 0.5, q.z + (p.B.kind === 'mallet' || p.id === 'celesta' ? 1.35 : 0.75)).project(cam); return {id: p.id, x: (tmp.x + 1) * W / 2, y: (1 - tmp.y) * H / 2}; }); },
+    // 이름표 자리: 연주자마다 머리 바로 위 (화면 픽셀)
+    spots() { return players.map(p => { tmp.copy(p.root.position); tmp.y += p.top; tmp.project(cam); return {id: p.id, n: p.nth, x: (tmp.x + 1) * W / 2, y: (1 - tmp.y) * H / 2}; }); },
     // 얼굴 자리: 이름표가 얼굴을 가리지 않게
     faces() { return players.map(p => { tmp.copy(p.root.position); tmp.y += 0.1; tmp.project(cam); const x = (tmp.x + 1) * W / 2, y = (1 - tmp.y) * H / 2; tmp.copy(p.root.position); tmp.y += 0.72; tmp.project(cam); return {x, y, r: Math.abs(y - (1 - tmp.y) * H / 2)}; }); },
     // 몸이 겹친 자리에서는 앞에 보이는 연주자를 고른다
