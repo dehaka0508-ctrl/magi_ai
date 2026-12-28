@@ -5,7 +5,7 @@
 <title>말하는 오케스트라</title>
 <meta name="claude:search" content="한국어 문장을 적으면 바이올린부터 피아노까지 14개 관현악기가 음을 나눠 맡아 사람 말소리를 흉내 내는 악기 장난감. 재생하면 동그란 3D 연주자들이 지휘자를 반원으로 둘러싸고 각자 악기를 연주한다. 위로는 총보가 흐르고, 연주자를 눌러 쉬게 할 수 있으며 MP3로 저장한다. 노란 공연장 화면. 말하는 악기, talking orchestra, 3D orchestra stage.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600&family=Nanum+Myeongjo:wght@700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600&family=Gowun+Dodum&display=swap">
 <style>
 :root{color-scheme:light dark;--field:light-dark(#ffd21f,#2b2300);--paper:light-dark(#fff,#13110a);--ink:light-dark(#17150f,#fff1b8);--soft:light-dark(#6d6858,#b3a67a);--line:light-dark(#d5d1c4,#3b3522);--glow:light-dark(#ffe680,#574600);--hit:light-dark(#d9230f,#ff6a4d);--btn:light-dark(#17150f,#ffd21f);--btnink:light-dark(#ffd21f,#17150f)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -13,7 +13,7 @@
 html,body{height:100%}
 body{margin:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--field);color:var(--ink);font:16px/1.5 "IBM Plex Sans KR",system-ui,sans-serif;overflow:hidden}
 header{display:flex;align-items:baseline;gap:4px 16px;flex-wrap:wrap;padding:12px 16px 10px}
-h1{margin:0;font:800 clamp(24px,4.4vw,38px)/1.1 "Nanum Myeongjo",serif}
+h1{margin:0;font:400 clamp(27px,4.6vw,42px)/1.1 "Gowun Dodum","IBM Plex Sans KR",sans-serif}
 header p{margin:0;font-size:14px}
 #all{margin-left:auto;align-self:center;height:44px;margin-block:-8px;padding:0 14px;border:0;background:var(--btn);color:var(--btnink);font:600 14px/1 "IBM Plex Sans KR",system-ui,sans-serif;cursor:pointer;white-space:nowrap}#all[hidden]{display:none}
 main{position:relative;background:var(--paper);display:grid;grid-template-rows:clamp(112px,23%,168px) minmax(0,1fr)}
@@ -21,7 +21,7 @@ main{position:relative;background:var(--paper);display:grid;grid-template-rows:c
 #score,#hall3d{position:absolute;inset:0;width:100%;height:100%}
 #hall{position:relative;overflow:hidden;background:var(--field)}
 #hall3d{touch-action:manipulation}
-#names button{position:absolute;left:0;top:0;border:0;background:var(--paper);color:var(--ink);font:700 14px/1 "Nanum Myeongjo",serif;padding:5px 7px 4px;cursor:pointer;overflow:hidden;white-space:nowrap}
+#names button{position:absolute;left:0;top:0;border:0;background:var(--paper);color:var(--ink);font:400 14.5px/1 "Gowun Dodum","IBM Plex Sans KR",sans-serif;padding:5px 7px 4px;cursor:pointer;overflow:hidden;white-space:nowrap}
 #names button i{position:absolute;inset:0;background:var(--glow);transform:scaleX(0);transform-origin:left}
 #names button span{position:relative}
 #names button[aria-pressed=false]{color:var(--soft);text-decoration:line-through}

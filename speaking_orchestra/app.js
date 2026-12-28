@@ -91,7 +91,7 @@
         else { g.lineWidth = 1; g.beginPath(); g.moveTo(x + r * 2.1, y); g.lineTo(x + r * 2.1, y - gap * 2.4); g.stroke(); }
       }
       g.textBaseline = 'alphabetic'; g.textAlign = 'left';
-      const fs = W < 560 ? 17 : 21; for (const w of perf.words) { const x = X(w.t); if (x < -30 || x > W) continue; const on = playing && now >= w.t && now < w.e; g.font = `${on ? 800 : 700} ${fs}px "Nanum Myeongjo",serif`; g.fillStyle = on ? C.hit : C.ink; g.fillText(w.c, x, H - PADB + (hall ? 20 : 18)); }
+      const fs = W < 560 ? 18 : 23; for (const w of perf.words) { const x = X(w.t); if (x < -30 || x > W) continue; const on = playing && now >= w.t && now < w.e; g.font = `400 ${on ? fs + 2 : fs}px "Gowun Dodum","IBM Plex Sans KR",sans-serif`; g.fillStyle = on ? C.hit : C.ink; g.fillText(w.c, x, H - PADB + (hall ? 20 : 18)); }
       g.restore();
     }
     g.strokeStyle = C.hit; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x0, PADT); g.lineTo(x0, H - PADB - 6); g.stroke();
