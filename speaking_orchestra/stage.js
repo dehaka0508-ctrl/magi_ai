@@ -183,10 +183,16 @@ const Stage3D = (() => {
   // 시점: az 좌우, el 위아래(라디안). 끌면 돌아가고, 어느 쪽에서 봐도 모두가 화면에 들어온다
   const view = {az: 0, el: 0.6};
   function turn(dx, dy) { if (!R) return; view.az = clamp(view.az - dx / W * 2.2, -1, 1); view.el = clamp(view.el + dy / H * 1.5, 0.14, 1.15); fit(); }
+  // 촬영용 시점: {pos, at, fov}로 카메라를 아무 데나 놓는다. null이면 보통 화면으로 돌아간다
+  let shot = null, resting = null;
+  function look(s) { shot = s; if (!R) return; if (!s) { cam.fov = 26; fit(); return; } cam.aspect = W / H; cam.fov = s.fov; cam.clearViewOffset(); cam.position.set(...s.pos); cam.lookAt(...s.at); cam.updateProjectionMatrix(); cam.updateMatrixWorld(); }
+  // 아직 들어오지 않은 연주자: 악기를 내린 채 흑백으로 기다리다가, 차례가 되면 색이 돌아온다. L: 쉬는 사람들의 p.line 모음
+  function rest(L, slow) { resting = L; for (const p of players) { if (!p.gray) { p.gray = {value: 0}; const M = new Map(); p.root.traverse(o => { if (!o.isMesh) return; if (!M.has(o.material)) M.set(o.material, drained(o.material, p.gray)); o.material = M.get(o.material); }); } if (!slow) p.gray.value = L && L.has(p.line) ? 1 : 0; } }
+  function drained(m, u) { const c = m.clone(); c.onBeforeCompile = s => { s.uniforms.uGray = u; s.fragmentShader = 'uniform float uGray;\n' + s.fragmentShader.replace('#include <opaque_fragment>', '#include <opaque_fragment>\n gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(dot(gl_FragColor.rgb, vec3(0.3, 0.55, 0.15)) * 0.8), uGray);'); }; c.customProgramCacheKey = () => 'gray'; return c; }
   let ratio = 1;
   function resize() {
     if (!R) return; W = Math.max(1, canvas.parentElement.clientWidth); H = Math.max(1, canvas.parentElement.clientHeight); const w = W / H > 1.4; if (w !== wide) { wide = w; seat(); hall.userData.back.visible = w; hall.userData.top.forEach(o => { o.visible = !w; }); }
-    R.setPixelRatio(ratio); R.setSize(W, H, false); fit();
+    R.setPixelRatio(ratio); R.setSize(W, H, false); shot ? look(shot) : fit();
   }
   function theme(dark) {
     if (!R) return; scene.background = new THREE.Color(dark ? '#1a1305' : '#ffd21f'); floorMat.color.set(dark ? '#8a5122' : '#e2b077'); hall.userData.riser.color.set(dark ? '#74411a' : '#cf9355'); wallMat[0].color.set(dark ? '#4a2d10' : '#ffcb2e'); wallMat[1].color.set(dark ? '#5a3815' : '#ffd95e');
@@ -205,8 +211,8 @@ const Stage3D = (() => {
     if (!R) return; const T = performance.now() / 1000, dt = clamp(T - last, 0.001, 0.1); last = T; const k = 1 - Math.exp(-dt * 26), slow = 1 - Math.exp(-dt * 7), amp = calm ? 0.35 : 1;
     const wi = playing ? find(words, now) : -1, wd = wi >= 0 ? words[wi] : null, wp = wd ? clamp((now - wd.t) / Math.max(0.08, wd.e - wd.t), 0, 1) : 0, wdir = wi % 2 ? 1 : -1, sweep = wd ? wdir * (ease(wp) * 2 - 1) : 0;
     for (const p of players) {
-      const off = muted.has(p.id), L = !off && playing ? tl[p.line] : null, i = L ? find(L, now - p.flip) : -1, e = i >= 0 ? L[i] : null, age = e ? now - p.flip - e.t : 9, on = !!e && age < e.d + 0.06, hit = e ? e.v * Math.exp(-age * 14) : 0, ph = e ? clamp(age / Math.max(0.04, e.d), 0, 1) : 0, par = e && e.k % 2 ? 1 : -1;
-      p.act += ((on ? 0.35 + 0.65 * e.v : 0) - p.act) * (on ? k : slow); p.ready += ((playing && !off ? 1 : 0) - p.ready) * slow; const B = p.B, a = p.act * amp, idle = calm ? 0 : Math.sin(T * 1.7 + p.seed);
+      const off = muted.has(p.id), wait = !!resting && resting.has(p.line), L = !off && !wait && playing ? tl[p.line] : null, i = L ? find(L, now - p.flip) : -1, e = i >= 0 ? L[i] : null, age = e ? now - p.flip - e.t : 9, on = !!e && age < e.d + 0.06, hit = e ? e.v * Math.exp(-age * 14) : 0, ph = e ? clamp(age / Math.max(0.04, e.d), 0, 1) : 0, par = e && e.k % 2 ? 1 : -1;
+      p.act += ((on ? 0.35 + 0.65 * e.v : 0) - p.act) * (on ? k : slow); if (p.gray) p.gray.value += ((wait ? 1 : 0) - p.gray.value) * (1 - Math.exp(-dt * 4)); p.ready += ((playing && !off && !wait ? 1 : 0) - p.ready) * slow; const B = p.B, a = p.act * amp, idle = calm ? 0 : Math.sin(T * 1.7 + p.seed);
       p.body.position.y = idle * 0.012 + a * 0.05 * Math.abs(Math.sin(now * 7 + p.seed)); p.body.rotation.z = a * 0.11 * Math.sin(now * 3.1 + p.seed) + (off ? 0.16 : 0); p.body.rotation.x = off ? 0.2 : a * 0.05 * Math.sin(now * 4.3 + p.seed);
       const sq = B.kind === 'wind' || B.kind === 'slide' ? hit * 0.09 * amp : hit * 0.035 * amp; p.body.scale.set(1 + sq, 1 - sq * 0.7, 1 + sq);
       // 눈: 쉬는 악기는 잠들고, 나머지는 가끔 깜빡인다
@@ -230,13 +236,13 @@ const Stage3D = (() => {
       // 센 음에서는 음표가 떠오른다
       if (on && !calm && e.v > 0.35 && age < 0.05 && T - (lastPuff[p.id] || 0) > 0.42 + 0.25 * Math.sin(p.seed)) { const f = ORCH.INST.find(I => I.id === p.id).fam, m = (puffs[f] || puffs.perc).find(o => o.age > 1.2); if (m) { lastPuff[p.id] = T; m.age = 0; m.visible = true; m.home = p.root.position.clone().add(V((Math.random() - 0.5) * 0.7, 0.75, 0.1)); m.sw = Math.random() * 6; } }
     }
-    for (const f in puffs) for (const m of puffs[f]) if (m.visible) { m.age += dt; const t = m.age / 1.2; if (t >= 1) { m.visible = false; continue; } m.position.set(m.home.x + 0.18 * Math.sin(m.sw + t * 5), m.home.y + 1.15 * t, m.home.z); m.rotation.z = 0.25 * Math.sin(m.sw + t * 6); m.scale.setScalar(Math.sin(Math.PI * Math.min(1, t * 1.1 + 0.08)) * 1.15 + 0.001); }
+    for (const f in puffs) for (const m of puffs[f]) if (m.visible) { m.age += dt; const t = m.age / 1.2; if (t >= 1) { m.visible = false; continue; } m.position.set(m.home.x + 0.18 * Math.sin(m.sw + t * 5), m.home.y + 1.15 * t, m.home.z); m.rotation.z = 0.25 * Math.sin(m.sw + t * 6); m.scale.setScalar(Math.sin(Math.PI * Math.min(1, t * 1.1 + 0.08)) * 1.15 * (shot && shot.puff || 1) + 0.001); }
     // 지휘자: 음절이 시작될 때 지휘봉이 바닥을 찍고 튀어 오른다
     const c = conductor, bt = wd ? now - wd.t : 9, dip = Math.exp(-bt * 9), side = [0, -0.34, 0.3, 0][(wi + 4) % 4], act = playing ? 1 : 0; c.ready = (c.ready || 0) + (act - (c.ready || 0)) * slow; const r = c.ready, I = calm ? 0 : Math.sin(T * 1.5);
     c.body.position.y = 0.01 * I - 0.045 * dip * r * amp; c.body.rotation.z = r * amp * 0.09 * Math.sin(now * 2.3); c.body.rotation.y = r * amp * 0.24 * Math.sin(now * 1.15);
     tA2.set(0.5 + 0.34 * r, -0.36 + r * (0.52 + 0.24 * Math.sin(now * 2.6) * amp - 0.12 * dip), 0.36 + 0.12 * r); arm(c.hands[0], tA2, k * 0.6);
     tB2.set(-0.52 - r * (0.34 + side * amp), -0.36 + r * (0.86 - 0.62 * dip * amp), 0.38 + 0.12 * r); arm(c.hands[1], tB2, k); c.baton.position.copy(c.hands[1].p); c.baton.rotation.set(0.5 - 0.5 * dip * r, 0, 0.35 + r * (0.35 + 0.75 * dip * amp));
-    c.blink -= dt; R.render(scene, cam); if (playing) pace(dt);
+    c.blink -= dt; R.render(scene, cam); if (playing && !shot) pace(dt);
   }
   const tA2 = V(0, 0, 0), tB2 = V(0, 0, 0), tM = new THREE.Matrix4(), REST = [V(0.3, -0.38, 0.52), V(-0.3, -0.38, 0.52)];
   // 느린 기기에서는 해상도부터 낮춘다
@@ -248,7 +254,7 @@ const Stage3D = (() => {
       ratio = Math.min(2, devicePixelRatio || 1); R.outputColorSpace = THREE.SRGBColorSpace; R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(26, 1, 0.5, 120); build(); sun.shadow.mapSize.setScalar(innerWidth < 700 ? 1024 : 2048);
       const q = matchMedia('(prefers-reduced-motion: reduce)'); calm = q.matches; q.addEventListener('change', () => { calm = q.matches; }); return true;
     },
-    resize, theme, turn, setPerf, frame, setMuted: s => { muted = s; }, get calm() { return calm; },
+    resize, theme, turn, look, rest, set: () => ({scene, cam, R, hall, wall, sun, hemi, conductor, players}), setPerf, frame, setMuted: s => { muted = s; }, get calm() { return calm; },
     // 이름표 자리: 연주자마다 머리 바로 위 (화면 픽셀)
     spots() { return players.map(p => { tmp.copy(p.root.position); tmp.y += p.top; tmp.project(cam); return {id: p.id, n: p.nth, x: (tmp.x + 1) * W / 2, y: (1 - tmp.y) * H / 2}; }); },
     // 얼굴 자리: 이름표가 얼굴을 가리지 않게

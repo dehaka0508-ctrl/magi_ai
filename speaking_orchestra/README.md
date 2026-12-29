@@ -78,3 +78,13 @@ AudioSet 소리 분류 모델(zipformer small)이 매긴 확률과 Whisper large
 - 3D: three.js r160 (MIT).
 - 악기 음원: VSCO 2 Community Edition (CC0). 잉글리시호른·베이스클라리넷·콘트라바순·베이스트롬본: Sonatina Symphonic Orchestra (Mattias Westlund, CC Sampling Plus 1.0), 첼레스타는 거기 든 CC0 녹음. 하프는 tiny-orchestra 0.2.0에 든 같은 음원. 피아노: tonejs-instruments (CC BY 3.0).
 - 발음 DB의 원본 음성: Supertonic 2 TTS. MP3 변환: lamejs (LGPL).
+
+## 홍보 영상 (`tools/video`)
+윤동주 「서시」를 다섯 장면으로 읽는 1080p 영상. 화면을 녹화하지 않고 실제 무대(`stage.js`)와 엔진을 정해진 시각으로 돌려 한 장씩 찍는다.
+악기는 4 → 8 → 14 → 18 → 모두로 늘고, 장면마다 그 인원만으로(`OPT.cast`) 다시 편곡한다. 쉬는 연주자는 흑백(`Stage3D.rest`), 시점은 `Stage3D.look({pos, at, fov})`.
+장면·시점·악기는 `scenes.js`에서 바꾼다. R석 장면의 객석, 옆벽, 오르간은 영상에만 있다(`page.js`).
+
+1. `node audio.js <폴더> <풀어 둔 악기 소리(f32) 폴더>`: 장면별 소리와 악보
+2. `python3 cut.py mix <폴더>`: 장면별 크기를 맞춰 섞기
+3. `SS=2 node shoot.js <폴더> <장면> clip <시작 장> <끝 장>`: 찍기 (`<폴더>/fonts/GowunDodum.ttf` 필요)
+4. `python3 cut.py join <폴더> <출력.mp4>`

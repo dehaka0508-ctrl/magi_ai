@@ -28,7 +28,8 @@ const ORCH = (() => {
     rehearse: 6, fix: 0.7,   // 리허설 횟수와 한 번에 고치는 정도
     tongue: 6, tlen: 4,        // 무성음마다 짧게 끊어 내는 악기 수, 그 음의 길이(10ms)
     hrot: 5,          // 글자마다 맡는 사람을 바꾸는 걸음
-    mute: []
+    mute: [],
+    cast: null        // 몇 명만으로 편곡할 때: [[악기, 몇 번째 사람], ...]. null이면 모두
   };
 
   // ---------------- 한글 분해
@@ -572,6 +573,7 @@ const ORCH = (() => {
   // ㅅ·ㅊ·ㅎ·ㅋ 같은 소리는 아주 높다(4~10kHz). 거기까지 올라가는 악기들만 쓴다 (피아노는 두 손)
   const TONGUERS = [['piccolo', 0], ['glockenspiel', 0], ['piano', 0], ['oboe', 0], ['piano', 1], ['trumpet', 0], ['viola', 0], ['clarinet', 0]].map(([id, v]) => ({i: INST.findIndex(I => I.id === id), v}));
   function hissTurns(X) { let n = 0, c = null; return X.map(x => { if (x && x.ci !== c) { c = x.ci; n++; } return n; }); }       // 프레임마다 몇 번째 글자인지
+  const plays = (i, v) => !OPT.cast || OPT.cast.some(([id, k]) => id === INST[i].id && (k === undefined || k === v));
   // 무성음 구간: {s, e, n 몇 번째 글자}
   function puffs(X, emax) {
     const turns = hissTurns(X), out = []; let s = -1;
@@ -583,7 +585,7 @@ const ORCH = (() => {
   }
   // 무성음 자리: 잡음은 쓰지 않는다. 높은 악기 몇 명이 서로 다른 음을 하나씩 짧게 끊어 내어, 합치면 그 자음의 높낮이 분포에 가까워지게 한다
   function tongues(X, emax) {
-    const D = 14, f0 = 700, TS = TONGUERS, fd = f => f < f0 ? -1 : Math.min(D - 1, Math.floor(D * Math.log2(f / f0) / Math.log2(11000 / f0))), out = []; let last = {};
+    const D = 14, f0 = 700, TS = TONGUERS.filter(x => plays(x.i, x.v)), fd = f => f < f0 ? -1 : Math.min(D - 1, Math.floor(D * Math.log2(f / f0) / Math.log2(11000 / f0))), out = []; let last = {};
     puffs(X, emax).forEach((P, k) => {
       const T = new Float64Array(D); let pk = 0; for (let t = P.s; t < P.e; t++) { pk = Math.max(pk, X[t].ne); for (let b = 0; b < NB; b++) { const d = fd(KF[b * 4 + 2]); if (d >= 0) T[d] += X[t].Z[b] * BN[b]; } }
       let c = 0; for (const v of T) c += v; if (!c) return; for (let d = 0; d < D; d++) T[d] *= pk / c;
@@ -625,7 +627,7 @@ const ORCH = (() => {
       const a = strokes[k - 1], b = strokes[k]; if (a.e <= b.s) continue;
       if (b.s - a.s >= 2) a.e = b.s; else if (b.e > a.e) b.s = a.e; else { a.last = b.last; strokes.splice(k--, 1); }
     }
-    const seats = INST.flatMap((I, i) => Array.from({length: I.voices || 1}, (_, v) => ({i, v, n: I.voices || 1, gap: Math.ceil(100 / I.nps), notes: []}))), tg = OPT.tongue ? tongues(X, emax) : [];
+    const seats = INST.flatMap((I, i) => Array.from({length: I.voices || 1}, (_, v) => ({i, v, n: I.voices || 1, gap: Math.ceil(100 / I.nps), notes: []}))).filter(x => plays(x.i, x.v)), tg = OPT.tongue ? tongues(X, emax) : [];
     for (const x of seats) { const b = tg.filter(n => n.i === x.i && n.v === x.v).map(n => n.s); x.shut = b.length ? strokes.map(S => b.some(f => Math.abs(S.s - f) < x.gap)) : null; }        // 자음에서 끊어 부는 앞뒤로는 새 음을 못 낸다
     // 팀파니는 다섯 대뿐: 이 글에서 가장 오래 나오는 다섯 음으로 맞춰 둔다
     const drumT = {}; for (const S of strokes) for (const m of [S.m, S.m - 12]) { const I = INST.find(I => I.drums); if (m >= I.lo && m <= I.hi) drumT[m] = (drumT[m] || 0) + S.e - S.s; }
