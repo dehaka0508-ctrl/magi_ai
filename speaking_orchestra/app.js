@@ -85,7 +85,6 @@
         const I = INST[n.i], c = PADT + rh * (n.i + 0.5), y = c + (0.5 - (n.m - I.lo) / (I.hi - I.lo)) * (hall ? rh * 0.8 : Math.min(rh * 0.86, gap * 7)), x = X(n.t), x2 = X(n.t + n.d), live = playing && now >= n.t && now < n.t + n.d;
         if (live) levels[n.i] = Math.max(levels[n.i], n.pl ? n.v * Math.max(0, 1 - (now - n.t) * 3) : n.v);
         g.strokeStyle = g.fillStyle = live ? C.hit : hall ? HUE[I.fam][+C.dark] : C.ink; const r = gap2 * (0.5 + 0.42 * n.v);
-        if (n.air) { g.lineWidth = 1.3; g.beginPath(); g.moveTo(x - r, y - r); g.lineTo(x + r, y + r); g.moveTo(x + r, y - r); g.lineTo(x - r, y + r); for (let q = x + r + 2; q < x2; q += 4) { g.moveTo(q, y - 1); g.lineTo(q + 2, y + 1); } g.stroke(); continue; }
         g.beginPath(); g.ellipse(x + r, y, r * 1.25, r * 0.92, -0.35, 0, 7); g.fill();
         if (!n.pl) { g.globalAlpha = live ? 0.9 : 0.42; g.lineWidth = 0.8 + 2.4 * n.v; g.beginPath(); g.moveTo(x + r, y); g.lineTo(Math.max(x + r, x2 - 1), y); g.stroke(); g.globalAlpha = 1; }
         else { g.lineWidth = 1; g.beginPath(); g.moveTo(x + r * 2.1, y); g.lineTo(x + r * 2.1, y - gap * 2.4); g.stroke(); }

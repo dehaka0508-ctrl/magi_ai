@@ -186,7 +186,7 @@ const Stage3D = (() => {
   // ---------------- 악보 → 움직임
   function setPerf(perf) {
     tl = {}; words = perf ? perf.words : []; if (!perf) return; const by = {};
-    for (const n of perf.notes) { if (n.air) continue; const I = ORCH.INST[n.i], id = I.fam === 'string' ? I.id + (n.p || 0) : I.id, L = by[id] || (by[id] = new Map()), k = Math.round(n.t * 100), e = L.get(k); if (!e) L.set(k, {t: n.t, d: n.d, v: n.v, m: n.m}); else { e.d = Math.max(e.d, n.d); if (n.v > e.v) { e.v = n.v; e.m = n.m; } } }
+    for (const n of perf.notes) { const I = ORCH.INST[n.i], id = I.fam === 'string' ? I.id + (n.p || 0) : I.id, L = by[id] || (by[id] = new Map()), k = Math.round(n.t * 100), e = L.get(k); if (!e) L.set(k, {t: n.t, d: n.d, v: n.v, m: n.m}); else { e.d = Math.max(e.d, n.d); if (n.v > e.v) { e.v = n.v; e.m = n.m; } } }
     for (const id in by) { const I = ORCH.INST.find(i => id === i.id || i.fam === 'string' && id.slice(0, -1) === i.id); tl[id] = [...by[id].values()].sort((a, b) => a.t - b.t); tl[id].forEach((e, k) => { e.k = k; e.x = (e.m - I.lo) / (I.hi - I.lo); }); }
   }
   const find = (L, t) => { let a = 0, b = L.length; while (a < b) { const m = (a + b) >> 1; L[m].t <= t ? a = m + 1 : b = m; } return a - 1; };

@@ -26,10 +26,8 @@ const ORCH = (() => {
     attack: 0.025,    // 음의 첫소리를 살리는 길이(초)
     ring: 0.03, human: 0.004, hall: 0.14,      // 음 끝 울림(초), 연주자 사이 시간 차(초), 공연장 울림
     rehearse: 6, fix: 0.7,   // 리허설 횟수와 한 번에 고치는 정도
-    tongue: 3, tlen: 4, tvol: 1,   // 무성음마다 짧게 끊어 부는 관악기 수, 그 음의 길이(10ms), 세기
-    hbands: 5, hrot: 5,        // 숨소리를 나누는 넓은 음역 수, 글자마다 맡는 사람을 바꾸는 걸음
-    airpan: 0.4,      // 숨소리의 좌우 벌어짐
-    noise: 1.8, airhall: 0,         // 숨소리 세기, 숨소리에 거는 울림
+    tongue: 6, tlen: 4,        // 무성음마다 짧게 끊어 내는 악기 수, 그 음의 길이(10ms)
+    hrot: 5,          // 글자마다 맡는 사람을 바꾸는 걸음
     mute: []
   };
 
@@ -521,7 +519,7 @@ const ORCH = (() => {
   const HMAX = 56, FTOP = 9500;
   let META = null, PCM = null;                         // 악기별 {gain, notes:[{m,f,t,d,dec,h}]} / 소리(Float32Array, 44.1kHz)
   function setInstruments(meta, pcm) {
-    META = meta; PCM = pcm; NOISE = null;
+    META = meta; PCM = pcm;
     atomCache.clear();
     // 브라우저마다 mp3 앞 여백이 조금씩 달라서, 소리가 시작되는 곳을 직접 찾는다
     for (const id in meta) for (const n of meta[id].notes) { const x = pcm[id], a = Math.max(0, Math.round((n.t - 0.03) * SR)), b = Math.min(x.length, a + 5300); let pk = 0; for (let i = a; i < b; i++) pk = Math.max(pk, Math.abs(x[i])); let i = a; while (i < b && Math.abs(x[i]) < pk * 0.04) i++; n.t = Math.max(0, i - 30) / SR; }
@@ -571,23 +569,26 @@ const ORCH = (() => {
   // 말소리를 '타(打)' 단위로 자른다: 음절이 시작될 때마다, 긴 모음은 OPT.stroke마다 모든 악기가 다시 긋고 불고 친다.
   // 한 타 안에서는 음높이도 세기도 악기가 내는 그대로 두고, 목소리를 따라 미끄러지지 않는다.
   // 연주자 한 명은 한 번에 한 음만, 사람이 낼 수 있는 빠르기로만 낸다. 누구도 혼자서는 목소리가 되지 않고, 서른 명이 엇갈려 겹쳐야 배음이 다 채워진다.
+  // ㅅ·ㅊ·ㅎ·ㅋ 같은 소리는 아주 높다(4~10kHz). 거기까지 올라가는 악기들만 쓴다 (피아노는 두 손)
+  const TONGUERS = [['piccolo', 0], ['glockenspiel', 0], ['piano', 0], ['oboe', 0], ['piano', 1], ['trumpet', 0], ['viola', 0], ['clarinet', 0]].map(([id, v]) => ({i: INST.findIndex(I => I.id === id), v}));
+  function hissTurns(X) { let n = 0, c = null; return X.map(x => { if (x && x.ci !== c) { c = x.ci; n++; } return n; }); }       // 프레임마다 몇 번째 글자인지
   // 무성음 구간: {s, e, n 몇 번째 글자}
   function puffs(X, emax) {
     const turns = hissTurns(X), out = []; let s = -1;
     for (let t = 0; t <= X.length; t++) {
-      const on = t < X.length && X[t] && X[t].ne > Math.max(emax * 2e-4, X[t].e * 0.6); if (on && s < 0) s = t;
+      const on = t < X.length && X[t] && X[t].ne > Math.max(emax * 2e-5, X[t].e * 0.3); if (on && s < 0) s = t;
       if (s >= 0 && (!on || turns[t] !== turns[s])) { if (t - s >= 2) out.push({s, e: t, n: turns[s]}); s = on ? t : -1; }
     }
     return out;
   }
-  // 무성음 자리에서 관악기 몇 명이 높은 음을 하나씩 짧게 끊어 분다. 서로 다른 음을 골라, 합치면 그 자음의 높낮이 분포에 가까워지게
+  // 무성음 자리: 잡음은 쓰지 않는다. 높은 악기 몇 명이 서로 다른 음을 하나씩 짧게 끊어 내어, 합치면 그 자음의 높낮이 분포에 가까워지게 한다
   function tongues(X, emax) {
-    const D = 14, f0 = 700, fd = f => f < f0 ? -1 : Math.min(D - 1, Math.floor(D * Math.log2(f / f0) / Math.log2(11000 / f0))), out = []; let last = {};
+    const D = 14, f0 = 700, TS = TONGUERS, fd = f => f < f0 ? -1 : Math.min(D - 1, Math.floor(D * Math.log2(f / f0) / Math.log2(11000 / f0))), out = []; let last = {};
     puffs(X, emax).forEach((P, k) => {
       const T = new Float64Array(D); let pk = 0; for (let t = P.s; t < P.e; t++) { pk = Math.max(pk, X[t].ne); for (let b = 0; b < NB; b++) { const d = fd(KF[b * 4 + 2]); if (d >= 0) T[d] += X[t].Z[b] * BN[b]; } }
-      let c = 0; for (const v of T) c += v; if (!c) return; for (let d = 0; d < D; d++) T[d] *= pk / c * OPT.tvol;
+      let c = 0; for (const v of T) c += v; if (!c) return; for (let d = 0; d < D; d++) T[d] *= pk / c;
       const tm = Math.max(...T), W = T.map(v => Math.pow(v + tm * 0.03, -1.2)), V = new Float64Array(D), team = [];
-      for (let j = 0; j < HISSERS.length && team.length < OPT.tongue; j++) { const i = HISSERS[(j + k * OPT.hrot) % HISSERS.length]; if (last[i] === undefined || P.s - last[i] >= Math.ceil(100 / INST[i].nps)) team.push({i, n: null}); }
+      for (let j = 0; j < TS.length && team.length < OPT.tongue; j++) { const {i, v} = TS[(j + k * OPT.hrot) % TS.length], id = i * 9 + v; if (last[id] === undefined || P.s - last[id] >= Math.ceil(100 / INST[i].nps)) team.push({i, v, n: null}); }
       for (let pass = 0; pass < 3; pass++) for (const x of team) {
         const I = INST[x.i]; if (x.n) for (let d = 0; d < D; d++) V[d] -= x.n.g * x.n.a[d]; let bv = -1, bn = null;
         for (let m = I.hi - 19; m <= I.hi; m++) {
@@ -596,7 +597,7 @@ const ORCH = (() => {
         }
         x.n = bn; for (let d = 0; d < D; d++) V[d] += bn.g * bn.a[d];
       }
-      for (const x of team) { last[x.i] = P.s; out.push({i: x.i, v: 0, q: 1, m: x.n.m, w: [], b: x.n.m, s: P.s, L: Math.min(P.e - P.s, OPT.tlen), g: x.n.g, p: 0, si: 0, se: -1, last: false, tongue: true}); }
+      for (const x of team) { last[x.i * 9 + x.v] = P.s; out.push({i: x.i, v: x.v, q: 1, m: x.n.m, w: [], b: x.n.m, s: P.s, L: Math.min(P.e - P.s, OPT.tlen), g: x.n.g, p: 0, si: 0, se: -1, last: false, tongue: true}); }
     });
     return out;
   }
@@ -625,7 +626,7 @@ const ORCH = (() => {
       if (b.s - a.s >= 2) a.e = b.s; else if (b.e > a.e) b.s = a.e; else { a.last = b.last; strokes.splice(k--, 1); }
     }
     const seats = INST.flatMap((I, i) => Array.from({length: I.voices || 1}, (_, v) => ({i, v, n: I.voices || 1, gap: Math.ceil(100 / I.nps), notes: []}))), tg = OPT.tongue ? tongues(X, emax) : [];
-    for (const x of seats) { const b = tg.filter(n => n.i === x.i).map(n => n.s); x.shut = b.length ? strokes.map(S => b.some(f => Math.abs(S.s - f) < x.gap)) : null; }        // 자음에서 끊어 부는 앞뒤로는 새 음을 못 낸다
+    for (const x of seats) { const b = tg.filter(n => n.i === x.i && n.v === x.v).map(n => n.s); x.shut = b.length ? strokes.map(S => b.some(f => Math.abs(S.s - f) < x.gap)) : null; }        // 자음에서 끊어 부는 앞뒤로는 새 음을 못 낸다
     // 팀파니는 다섯 대뿐: 이 글에서 가장 오래 나오는 다섯 음으로 맞춰 둔다
     const drumT = {}; for (const S of strokes) for (const m of [S.m, S.m - 12]) { const I = INST.find(I => I.drums); if (m >= I.lo && m <= I.hi) drumT[m] = (drumT[m] || 0) + S.e - S.s; }
     const drums = new Set(Object.keys(drumT).sort((a, b) => drumT[b] - drumT[a]).slice(0, 5).map(Number));
@@ -663,7 +664,6 @@ const ORCH = (() => {
 
   // ======================= 소리 만들기 =======================
   const SR = 44100, HOP = 441;
-  let NOISE = null, NSPEC = [];
   function fft(re, im, inv) {
     const n = re.length;
     for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
@@ -673,11 +673,6 @@ const ORCH = (() => {
         for (let i = k; i < n; i += L) { const x = re[i + h] * c - im[i + h] * s, y = re[i + h] * s + im[i + h] * c; re[i + h] = re[i] - x; im[i + h] = im[i] - y; re[i] += x; im[i] += y; } }
     }
     if (inv) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
-  }
-  // 숨소리 재료: 음이 섞이지 않은 고른 바람 소리. (플루트 녹음에서 음을 걷어 내 쓰면 찌꺼기가 물방울처럼 울린다)
-  function breath() {
-    if (NOISE) return NOISE; let seed = 2024; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647; NSPEC = [];
-    return NOISE = Float32Array.from({length: SR * 5}, () => Math.sqrt(-2 * Math.log(rnd())) * Math.cos(2 * Math.PI * rnd()));
   }
   // 음표마다 실제 녹음을 첫소리부터 튼다. 소리가 다 피어나는 순간(pk)이 박자에 오도록 그만큼 먼저 시작한다
   function renderNotes(score, off) {
@@ -730,42 +725,9 @@ const ORCH = (() => {
       fft(a, b, true); for (let i = 0; i < n && p + i < N; i++) { L[p + i] += a[i] * wet; R[p + i] += b[i] * wet; }
     }
   }
-  // 무성음(ㅅ·ㅊ·ㅎ·거센소리·된소리): 관악기가 짧게 끊어 부는 음(tongues)에 숨소리를 얹는다.
-  const HISSERS = ['flute', 'trombone', 'oboe', 'piccolo', 'horn', 'clarinet', 'basstrombone', 'ehorn', 'bassoon', 'trumpet', 'bassclarinet'].map(id => INST.findIndex(I => I.id === id));
-  function hissTurns(X) { let n = 0, c = null; return X.map(x => { if (x && x.ci !== c) { c = x.ci; n++; } return n; }); }       // 프레임마다 몇 번째 글자인지
-  // 글자마다 음역 하나씩 다섯 명만 불고, 다음 글자는 다른 사람들이 분다. 한 명만 들으면 드문드문한 바람 소리다
-  const blowers = turn => Array.from({length: OPT.hbands}, (_, j) => HISSERS[(j * 3 + turn * OPT.hrot) % HISSERS.length]);
-  const NBIN = 1024;
-  function noiseSpec(t) {                                      // 잡음 녹음을 10ms씩 밀며 구한 스펙트럼 (되풀이해 쓴다)
-    const A = NOISE, cnt = Math.floor((A.length - NBIN) / HOP), k = t % cnt, S = NSPEC; if (S[k]) return S[k];
-    const re = new Float64Array(NBIN), im = new Float64Array(NBIN); for (let i = 0; i < NBIN; i++) re[i] = A[k * HOP + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / NBIN)); fft(re, im); return S[k] = [re, im];
-  }
-  function hiss(score, off, L, R) {
-    breath(); const {X, emax} = score, n = NBIN, scale = 2 * HOP / n / Math.sqrt(1.5) * 1.22, B = OPT.hbands, fTop = 10500, f0 = 1200;
-    // 음역은 넓고 경계가 서로 스며든다: 좁게 자르면 잡음이 물방울처럼 또르륵거린다
-    const bin = Array.from({length: n / 2 + 1}, (_, k) => { const f = k * SR / n, b = Math.max(0, Math.min(NB - 1.001, (12 * Math.log2(Math.max(f, 1) / 440) + 69 - KLO - 1.5) / 4)), p = Math.max(0, Math.min(B - 1, (B - 1) * Math.log2(Math.max(f, 1) / f0) / Math.log2(8000 / f0))); return {c: Math.floor(b), w: b - Math.floor(b), p, on: k && f < fTop}; });
-    const share = Array.from({length: B}, (_, j) => Float64Array.from(bin, b => b.on && Math.abs(b.p - j) < 1 ? Math.cos(Math.abs(b.p - j) * Math.PI / 2) : 0));
-    const win = Float64Array.from({length: n}, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / n)), pan = INST.map(I => { const th = (I.pan * OPT.airpan + 1) * Math.PI / 4; return [Math.cos(th) * scale, Math.sin(th) * scale]; });
-    const turns = hissTurns(X);
-    for (let t = 0; t < X.length; t++) {
-      const x = X[t]; if (!x || x.ne < emax * 1e-6) continue; const o = t * HOP - n / 2 + (HOP >> 1);
-      const gain = bin.map(b => b.on ? Math.sqrt((x.Z[b.c] * (1 - b.w) + x.Z[b.c + 1] * b.w) * SR / 2) * OPT.noise : 0);
-      const team = blowers(turns[t]).map((i, j) => ({i, j}));
-      const on = team.filter(a => !off.has(a.i));
-      for (let q = 0; q < on.length; q += 2) {                     // 두 명씩 실수부·허수부에 실어 한 번에 되돌린다
-        const re = new Float64Array(n), im = new Float64Array(n), a = on[q], b = on[q + 1];
-        [[a, false], [b, true]].forEach(([p, second]) => {
-          if (!p) return; const [sr, si] = noiseSpec(t + p.i * 23), S = share[p.j];
-          for (let k = 1; k < n / 2; k++) { const c = gain[k] * S[k]; if (!c) continue; const u = sr[k] * c, v = si[k] * c; if (second) { re[k] -= v; im[k] += u; re[n - k] += v; im[n - k] += u; } else { re[k] += u; im[k] += v; re[n - k] += u; im[n - k] -= v; } }
-        });
-        fft(re, im, true);
-        for (let i = 0; i < n; i++) if (o + i >= 0) { const w = win[i], u = re[i] * w, v = b ? im[i] * w : 0; L[o + i] += u * pan[a.i][0] + (b ? v * pan[b.i][0] : 0); R[o + i] += u * pan[a.i][1] + (b ? v * pan[b.i][1] : 0); }
-      }
-    }
-  }
   function mix(score, off) {
     const [a, b] = renderNotes(score, off), tail = Math.round(1.2 * SR), L = new Float32Array(a.length + tail), R = new Float32Array(a.length + tail); L.set(a); R.set(b);
-    if (OPT.noise > 0 && OPT.airhall) hiss(score, off, L, R); if (OPT.hall > 0) addHall(L, R, OPT.hall); if (OPT.noise > 0 && !OPT.airhall) hiss(score, off, L, R);      // 숨소리에는 공연장 울림을 걸지 않는다
+    if (OPT.hall > 0) addHall(L, R, OPT.hall);
     let pk = 1e-9; for (const c of [L, R]) for (const v of c) pk = Math.max(pk, Math.abs(v)); return {L, R, pk};
   }
   function render(score) {
@@ -788,11 +750,10 @@ const ORCH = (() => {
     OPT.mute = mute || []; const p = last && last.text === text ? last.p : perform(text); last = {text, p};
     const audio = p.render(); return {notes: p.score ? forView(p) : [], ci: p.ci, dur: p.dur, audio};
   }
-  // 화면용: 악기별 음표 + 무성음(숨·활) 구간
+  // 화면용: 악기별 음표
   function forView(p) {
-    const {emax, X} = p.score, db = v => Math.max(0, Math.min(1, 1 + Math.log10(v / emax + 1e-9) / 4));
+    const {emax} = p.score, db = v => Math.max(0, Math.min(1, 1 + Math.log10(v / emax + 1e-9) / 4));
     const notes = p.notes.filter(n => !OPT.mute.includes(INST[n.i].id)).map(n => ({i: n.i, p: n.v, m: n.m, t: n.s * 0.01, d: n.L * 0.01, v: +db(n.g).toFixed(3), pl: !!INST[n.i].decay})).filter(n => n.v > 0.12);
-    if (OPT.noise > 0) for (const P of puffs(X, emax)) for (const i of blowers(P.n)) if (!OPT.mute.includes(INST[i].id)) notes.push({i, m: INST[i].hi - 8, t: P.s * 0.01, d: (P.e - P.s) * 0.01, v: 0.6, air: true});
     return notes.sort((a, b) => a.t - b.t);
   }
   return {INST, OPT, SR, toSyllables, assembleDB, run, loadDB, setInstruments, perform, forView, pronounce, clear: () => atomCache.clear(), hasDB: () => !!DBK, setProsody};
