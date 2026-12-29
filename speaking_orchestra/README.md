@@ -88,3 +88,5 @@ AudioSet 소리 분류 모델(zipformer small)이 매긴 확률과 Whisper large
 2. `python3 cut.py mix <폴더>`: 장면별 크기를 맞춰 섞기
 3. `SS=2 node shoot.js <폴더> <장면> clip <시작 장> <끝 장>`: 찍기 (`<폴더>/fonts/GowunDodum.ttf` 필요)
 4. `python3 cut.py join <폴더> <출력.mp4>`
+
+세로(9:16) 영상은 3번 앞에 `W=1080 H=1920`을 붙인다. 무대가 세로 화면용 자리로 바뀌고, 시점은 `scenes.js`의 `tall`을 쓴다. 소리는 같은 파일을 쓴다.

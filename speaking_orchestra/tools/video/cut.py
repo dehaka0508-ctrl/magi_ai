@@ -13,4 +13,4 @@ if mode == 'mix':
     ff(*RAW, '-i', '-', '-af', 'alimiter=limit=0.89:attack=4:release=80:level=false', '-c:a', 'pcm_s16le', f'{D}/mix.wav', input=Y.astype('<f4').tobytes()); print('전체 %.1f초' % sum(dur))
 else:
     open(f'{D}/list.txt', 'w').write(''.join(f"file '{f}'\n" for f in sorted(glob.glob(f'{D}/c?_????.mp4'))))
-    ff('-f', 'concat', '-safe', '0', '-i', f'{D}/list.txt', '-i', f'{D}/mix.wav', '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', '30', '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', '-shortest', sys.argv[3])
+    ff('-f', 'concat', '-safe', '0', '-i', f'{D}/list.txt', '-i', f'{D}/mix.wav', '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', '30', '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', '-shortest', sys.argv[3])
