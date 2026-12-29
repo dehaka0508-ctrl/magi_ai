@@ -18,6 +18,7 @@ const ORCH = (() => {
     stroke: 4,        // 긴 모음을 다시 긋고 치는 간격 (10ms)
     passes: 4,        // 모두가 음을 다시 고르는 횟수
     eager: 0.01,      // 현악기가 쉬기보다 켜기를 좋아하는 정도 (관현악의 바탕이라 너무 비지 않게)
+    lift: 1,          // 녹음한 목소리를 쓸 때 음높이를 올리는 배율 (음색은 그대로)
     quiet: 0.3,       // 여린 곳을 얼마나 덜 중하게 볼지 (0 = 똑같이)
     gamma: 1.8, soft: 0.001,        // 음을 고를 때 작은 배음을 얼마나 중하게 볼지
     leap: 0.01,       // 앞 음에서 멀리 뛰기를 꺼리는 정도
@@ -741,11 +742,32 @@ const ORCH = (() => {
     return [L, R];
   }
 
-  function perform(text) {
+  // 녹음한 목소리(10ms 프레임 {P, N, f0, v})를 음절 소리 대신 쓴다. 같은 글의 음절 소리와 시간을 맞춰(DTW) 글자마다 어디서 시작하는지 찾는다
+  function voiceFrames(sy, V, ref) {
+    const n = V.f0.length, band = f => { const o = new Float64Array(NB); for (let b = 0; b < NB; b++) { let s = 0; for (let j = 0; j < 4; j++) s += f.P[b * 4 + j]; o[b] = Math.log10((s / 4 + f.N[b]) * BN[b] + 1e-30); } return o; };
+    const own = V.f0.map((_, t) => ({P: V.P[t], N: V.N[t]})), feat = fr => {
+      const E = fr.map(f => f && f.P ? Math.log10(fE(f) + 1e-30) : -30), pk = Math.max(...E), B = fr.map((f, t) => E[t] > pk - 4.5 ? band(f) : null), m = new Float64Array(NB); let c = 0;
+      B.forEach((b, t) => { if (b && E[t] > pk - 2.5) { c++; for (let k = 0; k < NB; k++) m[k] += b[k] - E[t]; } });
+      return {E: E.map(e => Math.max(e - pk, -4.5)), B: B.map((b, t) => b && b.map((v, k) => Math.max(-3, v - E[t] - m[k] / c)))};
+    };
+    const A = feat(ref), Q = feat(own), R = ref.length, D = new Float64Array(R * n).fill(1e18), from = new Uint8Array(R * n);
+    const cost = (i, j) => { const e = Math.abs(A.E[i] - Q.E[j]) * 0.35, a = A.B[i], b = Q.B[j]; if (!a || !b) return e + (a || b ? 0.8 : 0); let s = 0; for (let k = 2; k < NB; k++) s += Math.abs(a[k] - b[k]); return e + s / (NB - 2); };
+    for (let i = 0; i < R; i++) for (let j = 0; j < n; j++) {
+      const c = cost(i, j); if (!i && !j) { D[0] = c; continue; } const d = i && j ? D[(i - 1) * n + j - 1] + c : 1e18, u = i ? D[(i - 1) * n + j] + c * 0.6 + 0.06 : 1e18, l = j ? D[i * n + j - 1] + c * 0.6 + 0.06 : 1e18, k = i * n + j;
+      D[k] = Math.min(d, u, l); from[k] = D[k] === d ? 0 : D[k] === u ? 1 : 2;
+    }
+    const at = new Int32Array(R); for (let i = R - 1, j = n - 1; i > 0 || j > 0;) { at[i] = j; const f = from[i * n + j]; if (f !== 1) j--; if (f !== 2) i--; } at[0] = 0;
+    const S = sy.filter(o => o.t === 'syl'); S.forEach((o, k) => { o.f0span = [at[Math.max(0, Math.min(R - 1, o.f0span[0]))], n]; if (k) { o.f0span[0] = Math.max(o.f0span[0], S[k - 1].f0span[0] + 3); S[k - 1].f0span[1] = o.f0span[0]; } });
+    const L = own.map(f => fE(f)), pk = Math.max(...L), out = []; let k = 0;
+    for (let t = 0; t < n; t++) { while (k + 1 < S.length && t >= S[k + 1].f0span[0]) k++; let e = 0, c = 0; for (let j = Math.max(0, t - 6); j <= Math.min(n - 1, t + 6); j++) { e = Math.max(e, L[j]); c++; }
+      const g = Math.pow(Math.max(e, pk * 1e-3) / pk, OPT.dyn - 1); out.push(e < pk * 3e-5 ? {P: null, ci: S[k].ci} : {P: V.P[t].map(v => v * g), N: V.N[t].map(v => v * g), ci: S[k].ci, si: k, f0: V.f0[t] * OPT.lift}); }
+    return out;
+  }
+  function perform(text, voice) {
     const sy = toSyllables(text);
     if (!sy.some(o => o.t === 'syl')) return {notes: [], dur: 0, ci: [], render: () => [new Float32Array(1), new Float32Array(1)]};
-    const frames = assembleDB(sy), score = orchestrate(frames, sy);
-    return {notes: score.notes, dur: frames.length * 0.01, ci: score.X.map(x => x ? x.ci : -1), frames, score, render: () => render(score)};
+    const ref = assembleDB(sy), frames = voice ? voiceFrames(sy, voice, ref) : ref, score = orchestrate(frames, sy);
+    return {notes: score.notes, dur: frames.length * 0.01, ci: score.X.map(x => x ? x.ci : -1), frames, score, sy, render: () => render(score)};
   }
   let last = null;                                     // 같은 글에서 악기만 끄고 켤 때는 악보를 그대로 쓰고 그 파트만 뺀다
   function run(text, mute) {

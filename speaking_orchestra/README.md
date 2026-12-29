@@ -89,4 +89,6 @@ AudioSet 소리 분류 모델(zipformer small)이 매긴 확률과 Whisper large
 3. `SS=2 node shoot.js <폴더> <장면> clip <시작 장> <끝 장>`: 찍기 (`<폴더>/fonts/GowunDodum.ttf` 필요)
 4. `python3 cut.py join <폴더> <출력.mp4>`
 
+녹음한 목소리로 만들려면 1번 전에 `python3 voice.py <녹음> <폴더> "시작-끝,…"`으로 장면마다 문장 단위로 자른다. 폴더에 생긴 `v0.json`…을 1번이 음절 소리 대신 쓴다. `SLOW=1.3`은 높이를 두고 천천히, 1번의 `LIFT=1.3`은 음색을 두고 높이만 올린다. 녹음과 `v*.json`은 개인 목소리이므로 저장소에 넣지 않는다.
+
 세로(9:16) 영상은 3번 앞에 `W=1080 H=1920`을 붙인다. 무대가 세로 화면용 자리로 바뀌고, 시점은 `scenes.js`의 `tall`을 쓴다. 소리는 같은 파일을 쓴다.
