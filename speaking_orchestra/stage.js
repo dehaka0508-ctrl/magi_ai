@@ -1,10 +1,10 @@
-// 3D 무대: 동그란 연주자들이 지휘자를 반원으로 둘러싸고, 악보(perf.notes)의 음마다 실제로 긋고 불고 친다.
+// 3D 무대: 목각 병정 인형들이 지휘자를 반원으로 둘러싸고, 악보(perf.notes)의 음마다 실제로 긋고 불고 친다.
 // 좌표: 지휘자가 원점, 관객(카메라)은 +z 쪽. 연주자 한 명의 좌표는 앞(지휘자 쪽)이 +z, 왼손 쪽이 +x.
 const Stage3D = (() => {
   const V = (x, y, z) => new THREE.Vector3(x, y, z), UP = V(0, 1, 0), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), ease = x => x * x * (3 - 2 * x);
   const FAMCOL = {wood: '#35b7a4', brass: '#4f86f0', perc: '#b07be6', string: '#ff7657'};
   const WOOD = '#8a3411', DARK = '#1b1715', COPPER = '#d9743a', GOLD = '#ffc53a', SILVER = '#dfe6ee', IVORY = '#fff8ea';
-  let R, scene, cam, matte, shiny, sun, hemi, hall, wall, floorMat, wallMat, players = [], conductor, canvas, W = 1, H = 1, wide = null, muted = new Set(), tl = {}, words = [], calm = false;
+  let R, scene, cam, matte, shiny, sun, hemi, hall, wall, paint, floorMat, wallMat, players = [], conductor, canvas, W = 1, H = 1, wide = null, muted = new Set(), tl = {}, words = [], calm = false;
 
   // ---------------- 도형: 부품을 색과 함께 하나로 합쳐 그리는 횟수를 줄인다
   const m4 = (p, q, s) => new THREE.Matrix4().compose(p || V(0, 0, 0), q || new THREE.Quaternion(), s || V(1, 1, 1));
@@ -17,11 +17,11 @@ const Stage3D = (() => {
   const bell = (p, dir, len, r0, r1, color) => { const pr = []; for (let i = 0; i <= 12; i++) { const t = i / 12; pr.push(new THREE.Vector2(r0 + (r1 - r0) * Math.pow(t, 3.2), t * len)); } for (let i = 11; i >= 4; i--) { const t = i / 12; pr.push(new THREE.Vector2((r0 + (r1 - r0) * Math.pow(t, 3.2)) * 0.9, t * len)); } return part(new THREE.LatheGeometry(pr, 22), color, m4(p, new THREE.Quaternion().setFromUnitVectors(UP, dir.clone().normalize())), true); };
   function bake(parts) {
     const G = new THREE.Group();
-    for (const metal of [false, true]) {
-      const L = parts.filter(p => !!p.metal === metal); if (!L.length) continue; const P = [], N = [], C = [], c = new THREE.Color();
+    for (const metal of [false, true, 'paint']) {
+      const L = parts.filter(p => (p.metal || false) === metal); if (!L.length) continue; const P = [], N = [], C = [], c = new THREE.Color();
       for (const p of L) { const g = (p.geo.index ? p.geo.toNonIndexed() : p.geo.clone()).applyMatrix4(p.mat); c.set(p.color); P.push(...g.attributes.position.array); N.push(...g.attributes.normal.array); for (let i = 0; i < g.attributes.position.count; i++) C.push(c.r, c.g, c.b); }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
-      const m = new THREE.Mesh(g, metal ? shiny : matte); m.castShadow = m.receiveShadow = true; G.add(m);
+      const m = new THREE.Mesh(g, metal === 'paint' ? paint : metal ? shiny : matte); m.castShadow = m.receiveShadow = true; G.add(m);
     } return G;
   }
 
@@ -76,39 +76,48 @@ const Stage3D = (() => {
   function bowed(s, color) { const g = fiddle(s, color, 0), bow = bowOf(0.92); g.add(bow); return {kind: 'bow', at: V(0.1, -0.17, 0.54), q: basis(V(0.78, -0.08, 0.62), V(-0.2, 0.66, 0.72)), g, bow, by: 0.3 * s, bz: 0.21 * s, len: 0.92, dir: 1, hands: [V(0.03, 0.9 * s, 0.05), null], neck: [0.95 * s, 0.62 * s]}; }
   function bigBowed(s, color, pin, up) { const g = fiddle(s, color, pin), bow = bowOf(0.95); g.add(bow); return {kind: 'bow', at: V(0.05, -0.62 - up * 0.55, 0.72), q: basis(V(0.3, 1, -0.16), V(0, 0.16, 1)), g, bow, by: 0.3 * s, bz: 0.2 * s, len: 0.95, dir: -1, hands: [V(0.02, 0.92 * s, 0.2 * s), null], neck: [0.98 * s, 0.6 * s], up}; }
 
-  // ---------------- 연주자: 동그란 몸 하나에 연미복, 나비넥타이, 얼굴
-  const RAD = 0.62, texCache = {}, geo = {};
-  function suit(skin, back) {
-    const k = skin + !!back; if (texCache[k]) return texCache[k]; const c = document.createElement('canvas'); c.width = 1024; c.height = 512; const g = c.getContext('2d'), F = 256;
-    g.fillStyle = skin; g.fillRect(0, 0, 1024, 512); g.fillStyle = '#191615'; g.fillRect(0, 318, 1024, 200); if (back) { g.fillRect(420, 214, 604, 300); g.fillStyle = '#fff'; g.fillRect(420, 206, 604, 12); g.fillStyle = '#191615'; }
-    g.fillStyle = '#fff'; g.beginPath(); g.moveTo(F - 62, 318); g.lineTo(F + 62, 318); g.lineTo(F, 455); g.fill(); g.strokeStyle = '#4a423e'; g.lineWidth = 4; g.beginPath(); g.moveTo(F - 78, 318); g.lineTo(F, 470); g.lineTo(F + 78, 318); g.stroke();
-    g.fillStyle = '#ff9db0'; g.globalAlpha = 0.75; for (const s of [-1, 1]) { g.beginPath(); g.ellipse(F + s * 74, 262, 21, 13, 0, 0, 7); g.fill(); } g.globalAlpha = 1;
-    if (back) { g.strokeStyle = '#4a423e'; g.lineWidth = 3; g.beginPath(); g.moveTo(768, 300); g.lineTo(768, 512); g.stroke(); g.fillStyle = GOLD; for (const s of [-1, 1]) { g.beginPath(); g.arc(768 + s * 34, 330, 8, 0, 7); g.fill(); } }
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return texCache[k] = new THREE.MeshStandardMaterial({map: t, roughness: 0.55, envMapIntensity: 0.6});
-  }
-  const HAIR = ['#2c211c', '#5b3218', '#c9762b', '#efe3cf', '#1d2033', '#8a2f2f'];
-  function hairOf(k, color) { // 머리 모양 여섯 가지
-    const cap = (a, tilt) => part(new THREE.SphereGeometry(RAD * 1.035, 24, 11, 0, 7, 0, a), color, m4(V(0, 0, 0), new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), tilt))), L = [cap(1.02, -0.42)];
-    if (k === 0) L.push(ball(V(0, 0.68, -0.2), 0.2, color)); else if (k === 1) L.push(ball(V(0.16, 0.56, 0.24), 0.17, color, false, V(1.4, 0.6, 0.9)), ball(V(-0.12, 0.6, 0.18), 0.16, color, false, V(1.3, 0.6, 0.9)));
-    else if (k === 2) for (const s of [-1, 1]) L.push(ball(V(s * 0.56, 0.36, -0.14), 0.2, color)); else if (k === 3) for (let i = 0; i < 7; i++) L.push(ball(V(Math.sin(i * 0.9) * 0.36, 0.52 + 0.06 * Math.cos(i * 2), Math.cos(i * 0.9) * 0.3 - 0.08), 0.17, color));
-    else if (k === 4) L.push(ball(V(0, 0.2, -0.56), 0.26, color, false, V(1.6, 1.6, 0.7))); else L.push(ball(V(0, 0.66, 0.02), 0.1, color, false, V(0.6, 1.6, 0.6)), ball(V(0.1, 0.63, 0), 0.08, color, false, V(0.6, 1.4, 0.6)));
+  // ---------------- 연주자: 깎아 만든 목각 인형. 악기군마다 제복 색과 모자가 다르고, 지휘자는 검은 연미복에 실크해트
+  const COAT = {string: '#a8341f', wood: '#17695c', brass: '#23449c', perc: '#5f3796', cond: '#1d1a19'}, GILT = '#e0a92f', INK = '#17120f';
+  const TONE = ['#f0c893', '#e5b57a', '#d49a5e'], HAIR = ['#3a2115', '#1e1a1e', '#7c3a1a', '#c08a3e'], TOP = {string: 0.82, wood: 0.86, brass: 1.2, perc: 0.95};
+  const SHO = [0.38, -0.45, 0.02], NEAR = V(0, 0.03, -0.2), geo = {}, mats = {};      // 어깨 자리, 공 모양 몸보다 얼굴이 뒤에 있는 만큼 악기를 당긴다
+  const turnX = a => new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), a), spin = (x, y, z) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z));
+  function painted(key, w, h, draw) { if (mats[key]) return mats[key]; const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return mats[key] = new THREE.MeshStandardMaterial({map: t, roughness: 0.4, envMapIntensity: 0.8}); }
+  const grain = k => painted('grain' + k, 512, 512, (g, w, h) => { g.fillStyle = TONE[k]; g.fillRect(0, 0, w, h); let s = 5; const r = () => (s = s * 16807 % 2147483647) / 2147483647; for (let i = 0; i < 70; i++) { const y = r() * h; g.strokeStyle = `rgba(110,58,20,${0.05 + r() * 0.16})`; g.lineWidth = 1 + r() * 3.5; g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(w * 0.3, y + 14 * r(), w * 0.6, y - 14 * r(), w, y); g.stroke(); } });
+  const livery = fam => painted('coat' + fam, 1024, 512, (g, w, h) => { // 앞은 한가운데, 등은 양 끝
+    const F = w / 2, c = COAT[fam], gold = '#e8b440', line = (col, lw, ...p) => { g.strokeStyle = col; g.lineWidth = lw; g.beginPath(); g.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.stroke(); }, dot = (x, y, r) => { g.fillStyle = gold; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+    g.fillStyle = '#f3e6cc'; g.fillRect(0, 0, w, h); g.fillStyle = c; g.fillRect(0, 0, w, 330); g.lineCap = 'round';
+    for (const x of [0, w]) { const d = x ? -1 : 1; g.fillStyle = c; g.beginPath(); g.moveTo(x, 300); g.lineTo(x + d * 150, 300); g.lineTo(x + d * 62, 452); g.lineTo(x, 452); g.fill(); line(gold, 6, x + d * 150, 340, x + d * 62, 452, x + d * 8, 452); }      // 연미복 꼬리
+    g.fillStyle = INK; g.fillRect(0, 318, w, 40); g.fillStyle = gold; g.fillRect(F - 30, 312, 60, 52); g.fillStyle = INK; g.fillRect(F - 16, 326, 32, 24);
+    for (const x of [0, w]) { const d = x ? -1 : 1; line('rgba(0,0,0,.45)', 6, x, 40, x, 316); line('rgba(0,0,0,.45)', 8, x, 360, x, 452); dot(x + d * 40, 338, 13); line(gold, 6, x + d * 96, 40, x + d * 40, 300); }
+    g.fillStyle = '#' + new THREE.Color(c).lerp(new THREE.Color('#fff'), 0.12).getHexString(); g.fillRect(F - 105, 40, 210, 272); for (let y = 78; y < 300; y += 48) { line(gold, 11, F - 84, y, F + 84, y); for (const x of [-92, 0, 92]) dot(F + x, y, 13); }
+    g.fillStyle = gold; g.fillRect(0, 0, w, 26); for (const x of [F - 128, F + 128]) line(c, 9, x, 360, x, h); line('#8f6a3a', 6, F, 380, F, h); g.fillStyle = INK; g.fillRect(0, h - 58, w, 58);
+  });
+  function hatOf(fam, col) { // 모자: 현악기 납작모, 목관 베레모와 깃털, 금관 높은 군모, 타악기 술 달린 모자, 지휘자 실크해트
+    const M = m4(V(0, 0.43, -0.05), turnX(-0.12)), L = [], add = (g, c, p, s, q, metal) => L.push(part(g, c, M.clone().multiply(m4(p, q, s)), metal === undefined ? 'paint' : metal)), cyl = (a, b, h, seg, ...o) => new THREE.CylinderGeometry(a, b, h, seg || 26, 1, ...o), sph = r => new THREE.SphereGeometry(r, 16, 11);
+    if (fam === 'brass') { add(cyl(0.35, 0.31, 0.42), col, V(0, 0.2, 0)); add(cyl(0.36, 0.36, 0.045), GILT, V(0, 0.41, 0), null, null, true); add(cyl(0.325, 0.325, 0.05), GILT, V(0, 0.02, 0), null, null, true); add(cyl(0.3, 0.3, 0.03, 20, false, -1.1, 2.2), INK, V(0, -0.02, 0.12), V(1.1, 1, 1.1)); add(sph(0.07), GILT, V(0, 0.22, 0.32), V(1, 1.2, 0.4), null, true); add(sph(0.085), '#fff6e6', V(0, 0.55, 0.22), V(1, 2, 1), null, false); }
+    else if (fam === 'string') { add(cyl(0.3, 0.32, 0.17), col, V(0, 0.1, 0)); add(new THREE.TorusGeometry(0.315, 0.025, 7, 28), GILT, V(0, 0.03, 0), null, turnX(Math.PI / 2), true); add(sph(0.045), GILT, V(0, 0.2, 0), null, null, true); }
+    else if (fam === 'wood') { add(new THREE.SphereGeometry(0.36, 24, 14), col, V(0.05, 0.1, 0), V(1.08, 0.4, 1.02), spin(0, 0, -0.16)); add(sph(0.035), GILT, V(0.02, 0.26, 0), null, null, true); add(sph(1), '#f2c14a', V(-0.3, 0.27, 0.05), V(0.045, 0.2, 0.02), spin(0, 0, 0.5), false); }
+    else if (fam === 'perc') { add(cyl(0.21, 0.3, 0.32), col, V(0, 0.15, 0)); add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(0, 0.32, 0), V(0.16, 0.36, 0.08), V(0.27, 0.27, 0.13), V(0.29, 0.1, 0.15)]), 12, 0.014, 6), GILT, V(0, 0, 0), null, null, true); add(new THREE.ConeGeometry(0.04, 0.13, 10), GILT, V(0.29, 0.05, 0.15), null, null, true); }
+    else { add(cyl(0.27, 0.255, 0.48, 32), INK, V(0, 0.24, 0)); add(cyl(0.43, 0.43, 0.035, 36), INK, V(0, 0.01, 0)); add(cyl(0.262, 0.262, 0.07, 32), '#c8281e', V(0, 0.06, 0)); }
     return L;
   }
-  function person(skin, hair, k, isCond, stool) {
-    const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
-    const b = new THREE.Mesh(geo.body, suit(skin, isCond)); b.castShadow = b.receiveShadow = true; body.add(b);
-    const L = hairOf(k, hair); L.push(ball(V(-0.09, -0.24, 0.585), 0.08, isCond ? '#fff' : '#e5281c', false, V(1.1, 0.8, 0.5)), ball(V(0.09, -0.24, 0.585), 0.08, isCond ? '#fff' : '#e5281c', false, V(1.1, 0.8, 0.5)), ball(V(0, -0.24, 0.61), 0.038, isCond ? '#ddd' : '#a81a10'));
-    if (isCond) for (const s of [-1, 1]) L.push(part(new THREE.SphereGeometry(0.24, 16, 12), '#191615', m4(V(s * 0.17, -0.56, -0.56), new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), 0.32), V(0.7, 1.9, 0.3))));
-    body.add(bake(L));
-    const eyes = [-1, 1].map(s => { const e = new THREE.Group(); e.add(new THREE.Mesh(geo.eye, geo.eyeMat)); e.position.set(s * 0.17, 0.09, 0.572); e.rotation.y = s * 0.28; body.add(e); return e; });
-    const mouth = new THREE.Mesh(geo.mouth, geo.black); mouth.position.set(0, -0.045, 0.613); body.add(mouth);
-    const legs = bake([-1, 1].flatMap(s => [rod(V(s * 0.2, -0.95, 0.16), V(s * 0.2, -0.45, 0.1), 0.09, 0.11, '#191615'), ball(V(s * 0.2, -0.96, 0.24), 0.12, '#0f0d0c', false, V(1, 0.62, 1.5))]).concat(stool ? [rod(V(0, -1.06, -0.05), V(0, -0.52, -0.05), 0.3, 0.34, '#3a2a20')] : [])); root.add(legs);
-    const hands = [1, -1].map(s => { const h = new THREE.Mesh(geo.hand, geo.glove[skin] || (geo.glove[skin] = new THREE.MeshStandardMaterial({color: skin, roughness: 0.55}))), a = new THREE.Mesh(geo.arm, geo.sleeve), c = new THREE.Mesh(geo.cuff, geo.white2); h.castShadow = true; body.add(h, a, c); return {h, a, c, s, p: V(s * 0.5, -0.3, 0.5)}; });
+  function person(fam, n, rise) { // n: 나뭇결·머리색·콧수염을 정한다, rise: 받침 높이
+    const root = new THREE.Group(), body = new THREE.Group(), cond = fam === 'cond', col = COAT[fam], tone = n % 3, hair = HAIR[(n * 3 + 1) % 4], L = []; root.add(body);
+    const put = (g, m, y) => { const o = new THREE.Mesh(g, m); o.position.y = y; o.castShadow = o.receiveShadow = true; body.add(o); }; put(geo.peg, livery(fam), 0); put(geo.head, grain(tone), 0.1);
+    const add = (g, c, p, s, q, metal) => L.push(part(g, c, m4(p, q, s), metal === undefined ? 'paint' : metal)), sph = r => new THREE.SphereGeometry(r, 16, 11);
+    for (const s of [-1, 1]) { add(sph(0.13), GILT, V(s * 0.35, -0.4, 0), V(1, 0.42, 1), null, true); add(new THREE.CylinderGeometry(0.115, 0.14, 0.07, 16), GILT, V(s * 0.36, -0.445, 0), null, null, true); // 견장
+      add(sph(0.1), hair, V(s * 0.41, 0.06, 0.06), V(0.5, 1.3, 1.1)); add(new THREE.TorusGeometry(0.055, 0.011, 6, 12, Math.PI * 0.8), hair, V(s * 0.15, 0.2, 0.428), null, spin(-0.2, s * 0.34, 0.3)); add(new THREE.CircleGeometry(0.078, 20), '#e2452f', V(s * 0.255, -0.015, 0.368), null, spin(0.28, s * 0.6, 0));
+      if (cond || n % 4 === 2) add(sph(1), cond ? '#f4efe4' : hair, V(s * 0.085, -0.045, 0.43), V(0.1, 0.036, 0.04), spin(0, 0, -s * 0.28)); }
+    add(new THREE.SphereGeometry(0.462, 28, 14, 0, 7, 0, 1.62), hair, V(0, 0.1, 0), null, turnX(-0.62)); add(new THREE.ConeGeometry(0.04, 0.1, 12), TONE[tone], V(0, 0.045, 0.47), null, turnX(Math.PI / 2)); L.push(...hatOf(fam, col)); const trim = bake(L); trim.children.forEach(o => { if (o.material !== paint) o.castShadow = false; }); body.add(trim);
+    const eyes = [-1, 1].map(s => { const e = new THREE.Mesh(geo.eye, geo.black); e.position.set(s * 0.15, 0.12, 0.425); e.rotation.y = s * 0.34; body.add(e); return e; }), mouth = new THREE.Mesh(geo.mouth, geo.lip); mouth.position.set(0, -0.09, 0.412); body.add(mouth);
+    // 받침: 둥근 나무판. 높이 앉는 사람은 줄무늬 원통을 그 아래에 받친다
+    const cyl = (a, b, y0, y1, c) => part(new THREE.CylinderGeometry(a, b, y1 - y0, 30), c, m4(V(0, (y0 + y1) / 2, 0)), 'paint'), legs = bake([cyl(0.44, 0.46, -1.06 - rise, -1 - rise, '#a8672f')].concat(rise > 0.05 ? [cyl(0.36, 0.38, -1 - rise, -1.02, '#f3e6cc'), cyl(0.385, 0.39, -1 - rise * 0.62, -1 - rise * 0.38, col), cyl(0.43, 0.43, -1.04, -1, '#a8672f')] : [])); root.add(legs);
+    const hands = [1, -1].map(s => { const h = new THREE.Mesh(geo.hand, mats['hand' + tone] || (mats['hand' + tone] = new THREE.MeshStandardMaterial({color: TONE[tone], roughness: 0.42, envMapIntensity: 0.8}))), a = new THREE.Mesh(geo.arm, mats['arm' + fam] || (mats['arm' + fam] = new THREE.MeshStandardMaterial({color: col, roughness: 0.45}))), c = new THREE.Mesh(geo.cuff, geo.gilt); h.castShadow = true; body.add(h, a, c); return {h, a, c, s, p: V(s * 0.5, -0.3, 0.5)}; });
     return {root, body, eyes, mouth, legs, hands, seed: Math.random() * 6.28, blink: 1 + Math.random() * 4};
   }
   const tA = V(0, 0, 0), tB = V(0, 0, 0);
   function arm(o, target, k) { // 손을 목표로 옮기고, 어깨에서 손까지 소매를 잇는다
-    o.p.lerp(target, k); o.h.position.copy(o.p); tA.set(o.s * 0.54, -0.2, 0.12); tB.copy(o.p).sub(tA); const l = tB.length(); tB.divideScalar(l);
+    o.p.lerp(target, k); o.h.position.copy(o.p); tA.set(o.s * SHO[0], SHO[1], SHO[2]); tB.copy(o.p).sub(tA); const l = tB.length(); tB.divideScalar(l);
     o.a.position.copy(tA).addScaledVector(tB, l * 0.45); o.a.scale.set(1, l * 0.9, 1); o.a.quaternion.setFromUnitVectors(UP, tB); o.c.position.copy(tA).addScaledVector(tB, l * 0.88); o.c.quaternion.copy(o.a.quaternion);
   }
 
@@ -124,25 +133,26 @@ const Stage3D = (() => {
     tall: [['violin1', 0, -84], ['violin1', 0, -55], ['violin1', 0, -26], ['violin2', 1, -67], ['violin2', 1, -48], ['violin2', 1, -29],
       ['cello', 0, 74], ['cello', 0, 36], ['viola', 1, 28], ['viola', 1, 47], ['bass', 1, 68],
       ['oboe', 1, -9.5], ['flute', 1, 9.5], ['piccolo', 2, -42], ['clarinet', 2, -28], ['bassclarinet', 2, -14], ['bassoon', 2, 0], ['contrabassoon', 2, 14], ['ehorn', 2, 28], ['glockenspiel', 2, 42.5, 0.25],
-      ['celesta', 3, -31, 0.2], ['horn', 3, -18.5], ['trumpet', 3, -7], ['trombone', 3, 6.6, 0.45], ['basstrombone', 3, 19, 0.3], ['tuba', 3, 31],
+      ['celesta', 3, -31, 0.2], ['horn', 3, -18.5], ['trumpet', 3, -7], ['trombone', 3, 6.6, 0.38], ['basstrombone', 3, 19, 0.3], ['tuba', 3, 31],
       ['harp', 4, -26], ['piano', 4, -14], ['timpani', 4, 8, 0.4], ['marimba', 4, 21.5, 0.2]]
   };
   function seat() {
     for (const p of players) scene.remove(p.root); players = []; 
     SEATS[wide ? 'wide' : 'tall'].forEach(([id, row, deg, dr], n) => {
-      const I = ORCH.INST.find(i => i.id === id), r = ROW[row] + (dr || 0), a = deg * Math.PI / 180, B = BUILD[id](), up = B.up || (B.kind === 'mallet' ? 0.001 : 0), p = person(FAMCOL[I.fam], HAIR[(n * 5 + 1) % 6], (n * 7 + (n / 6 | 0) + 2) % 6, false, !up);
-      p.root.position.set(Math.sin(a) * r, STEP[row] + 1.08 + up * 0.55 + (B.lift || 0), -Math.cos(a) * r); p.root.rotation.y = B.side ? 1.5 : Math.atan2(-p.root.position.x, -p.root.position.z) * 0.8 + (B.yaw || 0);
-      p.legs.scale.y = 1 + up * 0.62 + (B.lift || 0);
+      const I = ORCH.INST.find(i => i.id === id), r = ROW[row] + (dr || 0), a = deg * Math.PI / 180, B = BUILD[id](), up = B.up || (B.kind === 'mallet' ? 0.001 : 0), rise = up * 0.55 + (B.lift || 0), p = person(I.fam, n, rise); if (B.kind === 'wind' || B.kind === 'slide' || B.kind === 'bow' && !B.up) B.at = B.at.clone().add(NEAR);
+      p.root.position.set(Math.sin(a) * r, STEP[row] + 1.08 + rise, -Math.cos(a) * r); p.root.rotation.y = B.side ? 1.5 : Math.atan2(-p.root.position.x, -p.root.position.z) * 0.8 + (B.yaw || 0);
       p.inst = new THREE.Group(); p.inst.add(B.g); p.inst.position.copy(B.at); if (B.q) p.inst.quaternion.copy(B.q); if (B.rot) p.inst.rotation.set(...B.rot); p.q0 = p.inst.quaternion.clone(); (B.kind === 'keys' || B.kind === 'pluck' || up !== 0 ? p.root : p.body).add(p.inst); if (B.stick) p.sticks = [0, 1].map(() => { const g = malletOf(...B.stick); p.body.add(g); return g; });
-      p.B = B; p.id = id; const nth = players.filter(o => o.id === id).length; p.line = I.fam === 'string' ? id + nth : id; p.nth = nth; p.top = [0.92, 0.76, 0.74, 0.78, 0.72, 0.84][(n * 7 + (n / 6 | 0) + 2) % 6]; p.act = 0; p.ready = 0; p.flip = n % 2 ? 0.02 : 0; scene.add(p.root); players.push(p);
+      p.B = B; p.id = id; const nth = players.filter(o => o.id === id).length; p.line = I.fam === 'string' ? id + nth : id; p.nth = nth; p.top = TOP[I.fam]; p.act = 0; p.ready = 0; p.flip = n % 2 ? 0.02 : 0; scene.add(p.root); players.push(p);
     });
   }
 
   // ---------------- 무대
   function build() {
     matte = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.82, envMapIntensity: 0.35}); shiny = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.22, metalness: 0.72, envMapIntensity: 1.5});
-    geo.body = new THREE.SphereGeometry(RAD, 36, 24); geo.eye = bake([part(new THREE.SphereGeometry(0.066, 14, 10).scale(0.8, 1.15, 0.5), '#17110f'), ball(V(0.02, 0.035, 0.035), 0.02, '#ffffff')]).children[0].geometry; geo.eyeMat = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.25}); geo.mouth = new THREE.SphereGeometry(0.05, 14, 10).scale(1, 0.6, 0.35); geo.hand = new THREE.SphereGeometry(0.115, 18, 14); geo.arm = new THREE.CylinderGeometry(0.075, 0.1, 1, 12); geo.cuff = new THREE.CylinderGeometry(0.09, 0.09, 0.05, 14);
-    geo.black = new THREE.MeshStandardMaterial({color: '#17110f', roughness: 0.25}); geo.white2 = new THREE.MeshStandardMaterial({color: '#fff', roughness: 0.6}); geo.sleeve = new THREE.MeshStandardMaterial({color: '#191615', roughness: 0.6}); geo.glove = {};
+    paint = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.4, envMapIntensity: 0.8});
+    geo.peg = new THREE.LatheGeometry(new THREE.CatmullRomCurve3([[0.4, -1.02], [0.405, -0.9], [0.35, -0.72], [0.36, -0.52], [0.33, -0.38], [0.17, -0.29], [0.13, -0.24]].map(([x, y]) => V(x, y, 0))).getPoints(24).map(v => new THREE.Vector2(v.x, v.y)), 32, -Math.PI, Math.PI * 2); geo.head = new THREE.SphereGeometry(0.45, 32, 22);
+    geo.eye = new THREE.SphereGeometry(1, 14, 10).scale(0.042, 0.062, 0.02); geo.mouth = new THREE.SphereGeometry(1, 14, 10).scale(0.05, 0.034, 0.03); geo.hand = new THREE.SphereGeometry(0.098, 18, 14); geo.arm = new THREE.CylinderGeometry(0.062, 0.075, 1, 12); geo.cuff = new THREE.CylinderGeometry(0.082, 0.082, 0.055, 14);
+    geo.black = new THREE.MeshStandardMaterial({color: '#1a1210', roughness: 0.25}); geo.lip = new THREE.MeshStandardMaterial({color: '#a52a1c', roughness: 0.4}); geo.gilt = new THREE.MeshStandardMaterial({color: GILT, roughness: 0.25, metalness: 0.6, envMapIntensity: 1.3});
     // 반짝임에 비칠 조명 상자
     const es = new THREE.Scene(); es.background = new THREE.Color('#6b5a45'); for (const [x, y, z, s, c] of [[0, 6, 2, 5, 9], [-6, 3, 3, 3, 5], [6, 3, 3, 3, 5], [0, 1, 7, 4, 1.5]]) { const m = new THREE.Mesh(new THREE.BoxGeometry(s, s * 0.4, s), new THREE.MeshBasicMaterial({color: new THREE.Color(c, c * 0.95, c * 0.85)})); m.position.set(x, y, z); es.add(m); }
     const pm = new THREE.PMREMGenerator(R); scene.environment = pm.fromScene(es, 0.03).texture; pm.dispose();
@@ -155,7 +165,7 @@ const Stage3D = (() => {
     wall = new THREE.Group(); hall.add(wall); for (let i = 0; i <= 28; i++) { const a = -1.72 + 3.44 * i / 28, h = 12 + (i % 2 ? 0.35 : 0), m = new THREE.Mesh(new THREE.PlaneGeometry(1.8, h), wallMat[i % 2]); m.position.set(Math.sin(a) * 14.2, h / 2 + 0.9, -Math.cos(a) * 14.2); m.rotation.y = -a; m.receiveShadow = true; wall.add(m); }
     // 지휘대, 보면대, 지휘자(뒷모습)
     const pod = bake([box(V(0, 0.16, 0.05), 1.9, 0.32, 1.7, '#8f1c16'), box(V(0, 0.31, 0.05), 1.98, 0.06, 1.78, '#d79a2b'), box(V(0, 0.335, 0.05), 1.84, 0.03, 1.64, '#c22a20'), rod(V(0, 0.3, -1.05), V(0, 1.02, -1.05), 0.03, 0.03, DARK), box(V(0, 1.08, -1.05), 0.86, 0.03, 0.5, DARK, false, new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), 0.5)), box(V(0, 1.11, -1.04), 0.74, 0.02, 0.42, '#ffffff', false, new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), 0.5))]); scene.add(pod);
-    conductor = person('#f7b98a', '#b9b3ac', 3, true); conductor.root.position.set(0, 1.42, 0.1); conductor.root.rotation.y = Math.PI; conductor.root.scale.setScalar(1.06); conductor.baton = bake([rod(V(0, 0, 0), V(0, 0.62, 0), 0.016, 0.008, '#ffffff'), ball(V(0, -0.02, 0), 0.04, '#c98a3a')]); conductor.body.add(conductor.baton); scene.add(conductor.root);
+    conductor = person('cond', 1, 0); conductor.root.position.set(0, 1.42, 0.1); conductor.root.rotation.y = Math.PI; conductor.root.scale.setScalar(1.06); conductor.baton = bake([rod(V(0, 0, 0), V(0, 0.62, 0), 0.016, 0.008, '#ffffff'), ball(V(0, -0.02, 0), 0.04, '#c98a3a')]); conductor.body.add(conductor.baton); scene.add(conductor.root);
     hemi = new THREE.HemisphereLight('#fff6df', '#a86a2c', 1.1); scene.add(hemi); sun = new THREE.DirectionalLight('#fff3d8', 2.3); sun.position.set(-5, 13, 8); sun.target.position.set(0, 0, -4); sun.castShadow = true; Object.assign(sun.shadow.camera, {left: -14, right: 14, top: 14, bottom: -12, near: 1, far: 40}); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03; sun.shadow.radius = 4; scene.add(sun, sun.target);
     const nk = c => bake([ball(V(0, 0, 0), 0.12, c, false, V(1.25, 0.9, 0.7)), rod(V(0.13, 0.02, 0), V(0.13, 0.46, 0), 0.02, 0.02, c), box(V(0.2, 0.4, 0), 0.16, 0.07, 0.03, c)]);
     for (const f in FAMCOL) puffs[f] = Array.from({length: 9}, () => { const m = nk(f === 'string' ? '#e2351b' : f === 'wood' ? '#0f8f7e' : f === 'brass' ? '#2c60d6' : '#8c49d1'); m.children.forEach(o => { o.castShadow = o.receiveShadow = false; }); m.visible = false; m.age = 9; scene.add(m); return m; });
@@ -165,7 +175,7 @@ const Stage3D = (() => {
   // ---------------- 화면 맞춤: 모든 연주자와 지휘자가 들어오는 가장 가까운 거리
   const tmp = V(0, 0, 0);
   function fit() {
-    const pts = []; for (const p of players) { const {x, y, z} = p.root.position, w = p.B.wide || 0.8; for (const s of [-w, w]) pts.push([x + s, y + 1.12, z], [x + s, y - 1, z + 0.4]); if (p.id === 'tuba' || p.id === 'harp' || p.id === 'bass') pts.push([x, y + 1.25, z]); } pts.push([0, 0.1, 1.2]);
+    const pts = []; for (const p of players) { const {x, y, z} = p.root.position, w = p.B.wide || 0.8; for (const s of [-w, w]) pts.push([x + s, y + Math.max(1.12, p.top + 0.2), z], [x + s, y - 1, z + 0.4]); if (p.id === 'tuba' || p.id === 'harp' || p.id === 'bass') pts.push([x, y + 1.25, z]); } pts.push([0, 0.1, 1.2]);
     const el = view.el, az = view.az, cz = wide ? -4 : -5, box = d => { let l = 9, r = -9, b = 9, t = -9; cam.position.set(Math.sin(az) * Math.cos(el) * d, 0.8 + Math.sin(el) * d, cz + Math.cos(az) * Math.cos(el) * d); cam.lookAt(0, 0.8, cz); cam.updateMatrixWorld(); for (const q of pts) { tmp.set(...q).project(cam); l = Math.min(l, tmp.x); r = Math.max(r, tmp.x); b = Math.min(b, tmp.y); t = Math.max(t, tmp.y); } return [l, r, b, t]; };
     cam.aspect = W / H; cam.clearViewOffset(); cam.updateProjectionMatrix(); let a = 6, b = 90; for (let k = 0; k < 18; k++) { const d = (a + b) / 2, e = box(d); if (Math.max(e[1] - e[0], (e[3] - e[2]) * 1.02) > 1.94) a = d; else b = d; }
     const e = box(b), cx = (e[0] + e[1]) / 2, cy = (e[2] + e[3]) / 2; cam.setViewOffset(W, H, cx * W / 2, -cy * H / 2, W, H); cam.updateMatrixWorld();
