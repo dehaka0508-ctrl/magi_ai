@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>말하는 오케스트라</title>
+<meta name="claude:search" content="한국어 문장을 적으면 바이올린부터 팀파니까지 연주자 30명의 관현악단이 저마다 다른 음을 연주해 합쳐서 사람 말소리를 흉내 내는 악기 장난감. 재생하면 동그란 3D 연주자들이 지휘자를 반원으로 둘러싸고 각자 악기를 연주한다. 위로는 총보가 흐르고, 연주자를 눌러 쉬게 할 수 있으며 MP3로 저장한다. 노란 공연장 화면. 말하는 악기, talking orchestra, 3D orchestra stage.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600&family=Gowun+Dodum&display=swap">
+<style>
+:root{color-scheme:light dark;--field:light-dark(#ffd21f,#2b2300);--paper:light-dark(#fff,#13110a);--ink:light-dark(#17150f,#fff1b8);--soft:light-dark(#6d6858,#b3a67a);--line:light-dark(#d5d1c4,#3b3522);--glow:light-dark(#ffe680,#574600);--hit:light-dark(#d9230f,#ff6a4d);--btn:light-dark(#17150f,#ffd21f);--btnink:light-dark(#ffd21f,#17150f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--field);color:var(--ink);font:16px/1.5 "IBM Plex Sans KR",system-ui,sans-serif;overflow:hidden}
+header{position:relative;padding-right:150px!important;display:flex;align-items:baseline;gap:4px 16px;flex-wrap:wrap;padding:12px 16px 10px}
+h1{margin:0;font:400 clamp(27px,4.6vw,42px)/1.1 "Gowun Dodum","IBM Plex Sans KR",sans-serif}
+header p{margin:0;font-size:14px}
+#menu{position:absolute;right:16px;top:50%;translate:0 -50%;height:44px;padding:0 14px;border:0;background:var(--btn);color:var(--btnink);font:600 15px/1 "IBM Plex Sans KR",system-ui,sans-serif;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:8px}
+#menu svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:rotate .15s}#menu[aria-expanded=true] svg{rotate:180deg}
+/* 악기 메뉴: 넓으면 네 줄, 좁으면 두 줄 */
+#parts{--r:34px;position:absolute;right:0;top:0;z-index:3;max-width:100%;max-height:100%;overflow:auto;overscroll-behavior:contain;padding:8px 16px 14px;background:var(--paper);box-shadow:0 10px 28px rgb(0 0 0/.3);display:grid;grid-template-columns:repeat(4,auto);column-gap:26px;align-items:start}#parts[hidden]{display:none}
+#parts>div{display:contents}#parts fieldset{border:0;margin:0;padding:0}#parts [data-fam=wood]{order:1}#parts [data-fam=brass]{order:2}#parts [data-fam=perc]{order:3}#parts [data-fam=string]{order:4}
+#parts label{display:flex;align-items:center;gap:9px;min-height:var(--r);font-size:15px;line-height:1.2;white-space:nowrap;cursor:pointer}
+#parts .whole{grid-column:1/-1;font-weight:600;border-bottom:1px solid var(--line);margin-bottom:5px}
+#parts input{flex:none;width:19px;height:19px;margin:0;accent-color:var(--c,var(--ink));cursor:pointer}
+[data-fam=wood]{--c:light-dark(#0f8f7e,#35b7a4)}[data-fam=brass]{--c:light-dark(#2c60d6,#7ba6ff)}[data-fam=perc]{--c:light-dark(#8c49d1,#c79bf2)}[data-fam=string]{--c:light-dark(#c63a1c,#ff7657)}
+main{position:relative;background:var(--paper);display:grid;grid-template-rows:clamp(112px,23%,168px) minmax(0,1fr)}
+#stage{position:relative;overflow:hidden}
+#score,#hall3d{position:absolute;inset:0;width:100%;height:100%}
+#hall{position:relative;overflow:hidden;background:var(--field)}
+#hall3d,#names button{touch-action:none}#hall3d{cursor:grab;user-select:none;-webkit-user-select:none}#hall.drag,#hall.drag *{cursor:grabbing!important}
+#names button{position:absolute;left:0;top:0;border:0;background:var(--paper);color:var(--ink);font:400 14.5px/1 "Gowun Dodum","IBM Plex Sans KR",sans-serif;padding:5px 7px 4px;cursor:pointer;overflow:hidden;white-space:nowrap}
+#names button i{position:absolute;inset:0;background:var(--glow);transform:scaleX(0);transform-origin:left}
+#names button span{position:relative}
+#names button[aria-pressed=false]{color:var(--soft);text-decoration:line-through}
+/* 무대 위 이름표: 머리 위에 뜬 반투명 검정 바탕에 흰 글씨 */
+body:not(.flat) #names button{background:rgb(0 0 0/.38);color:#fff;font-size:12px;padding:2px 4px 1px;text-shadow:0 1px 1px rgb(0 0 0/.55)}
+body:not(.flat) #names button i{background:rgb(255 200 0/.42)}
+body:not(.flat) #names button[aria-pressed=false]{color:rgb(255 255 255/.6)}
+/* 3D를 못 그리는 기기: 총보만 크게 */
+.flat main{grid-template:minmax(0,1fr)/auto minmax(0,1fr)}.flat #hall{display:contents}.flat #hall3d{display:none}
+.flat #names{order:-1;display:grid;grid-template-rows:repeat(24,minmax(0,1fr));width:clamp(98px,15vw,148px);padding:8px 0 54px 4px}
+.flat #names button{position:relative;background:none;font-size:clamp(13px,1.7vw,16px);text-align:right;padding:0 10px 0 2px}.flat #names i{transform-origin:right}
+button:focus-visible,textarea:focus-visible,#parts input:focus-visible{outline:3px solid var(--hit);outline-offset:-2px}
+#stage{position:relative}
+#score{position:absolute;inset:0;width:100%;height:100%}
+#toast{position:absolute;right:16px;top:12px;z-index:2;background:var(--ink);color:var(--paper);padding:8px 14px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:1}
+form{display:flex;gap:10px;align-items:flex-end;padding:12px 16px 14px}
+.text{position:relative;flex:1}
+textarea{display:block;width:100%;height:52px;max-height:104px;resize:none;border:0;border-radius:0;background:var(--paper);color:var(--ink);font:inherit;padding:14px 62px 12px 14px}
+#count{position:absolute;right:10px;bottom:6px;font-size:13px;color:var(--soft);pointer-events:none}
+#count.full{color:var(--hit)}
+form button{flex:none;height:52px;border:0;background:var(--btn);color:var(--btnink);font:600 16px/1 inherit;font-family:inherit;cursor:pointer}
+#dl{width:52px;display:grid;place-items:center}
+#play{min-width:104px;padding:0 18px;display:flex;align-items:center;justify-content:center;gap:9px}
+form button:disabled{opacity:.55;cursor:default}
+#dl svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#play svg{width:14px;height:14px;fill:currentColor}
+.wait svg{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}
+footer{position:absolute;right:0;bottom:0;padding:2px 10px;background:var(--paper);white-space:nowrap;font-size:13px;color:var(--soft)}footer a{color:inherit}.pf::before{content:"· "}
+@media(max-width:620px){#parts{--r:clamp(28px,calc((100dvh - 235px)/14),38px);grid-template-columns:auto auto;column-gap:22px;padding:4px 16px 8px}#parts>div{display:grid;row-gap:6px}}
+@media(max-width:560px){header{padding-right:122px!important}header h1{white-space:nowrap;font-size:min(27px,7.3vw)}header p{display:none}#menu{right:12px;padding:0 10px;font-size:14px;gap:6px}#play{min-width:88px;padding:0 12px}form{gap:8px;padding:10px 12px 12px}body:not(.flat) #names button{font-size:9.5px;padding:1px 2px 0}footer{padding:1px 6px;font-size:10px;line-height:1.35;text-align:right}footer span{display:block}.pf::before{content:none}}
+/* 가로로 눕힌 휴대폰: 총보와 무대를 나란히 */
+@media(max-height:520px) and (min-width:561px){header{padding:6px 16px 5px}header h1{font-size:24px}header p{display:none}#menu{height:36px}#parts{--r:clamp(26px,calc((100dvh - 165px)/9),32px);padding:4px 16px 6px}#parts .whole{margin-bottom:2px}body:not(.flat) main{grid-template:minmax(0,1fr)/minmax(0,3fr) minmax(0,7fr)}form{padding:6px 16px 8px}textarea{max-height:52px}body:not(.flat) #names button{font-size:9px;padding:1px 1.5px 0}}
+@media(prefers-reduced-motion:reduce){.wait svg{animation:none}#toast{transition:none}}
+</style>
+</head>
+<body>
+<header><h1>말하는 오케스트라</h1><p>연주자 30명이 저마다 다른 음을 맡고, 모두 합쳐지면 말소리가 됩니다. 무대를 끌면 시점이 움직입니다.</p><button type="button" id="menu" aria-expanded="false" aria-controls="parts"><span>악기</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></button></header>
+<main>
+  <div id="parts" role="group" aria-label="악기 켜고 끄기" hidden></div>
+  <div id="stage"><canvas id="score" role="img" aria-label="지금 연주하는 총보: 위에서부터 목관, 금관, 타악기와 건반, 현악기"></canvas></div>
+  <div id="hall"><canvas id="hall3d" role="img" aria-label="지휘자를 반원으로 둘러싼 목각 병정 인형 연주자들. 왼쪽 앞은 제1·제2바이올린, 오른쪽 앞은 비올라와 첼로, 가운데는 목관, 뒤는 금관, 오른쪽 뒤는 타악기"></canvas><div id="names" role="group" aria-label="연주자"></div></div>
+  <div id="toast" role="status"></div>
+  <footer><span>음원 <a href="https://github.com/sgossner/VSCO-2-CE" target="_blank" rel="noopener">VSCO 2 CE</a> · <a href="https://github.com/peastman/sso" target="_blank" rel="noopener">Sonatina</a> (CC Sampling+)</span> <span class="pf">피아노 <a href="https://github.com/nbrosowsky/tonejs-instruments" target="_blank" rel="noopener">tonejs-instruments</a> (CC BY 3.0)</span></footer>
+</main>
+<form id="form" autocomplete="off">
+  <div class="text"><textarea id="text" maxlength="300" aria-label="오케스트라가 말할 문장 (최대 300자)">안녕하세요. 저는 말하는 오케스트라입니다.</textarea><span id="count" aria-hidden="true"></span></div>
+  <button type="button" id="dl" disabled title="MP3로 내보내기" aria-label="MP3로 내보내기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button>
+  <button id="play" disabled class="wait"><svg viewBox="0 0 14 14" aria-hidden="true"><path d=""/></svg><span>0%</span></button>
+</form>
+<script src="engine.js"></script>
+<script src="three.min.js"></script>
+<script src="stage.js"></script>
+<script src="app.js"></script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
